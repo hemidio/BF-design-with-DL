@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | ALG-PLAN-001 |
-| 版本 | **v1.2.5（现行：DOA 原式落地、DS 小计改 5.28 先加后舍；历史版本仅在附录 C）**；v1.0 起单一阵列前提已下沉为参考 profile |
+| 版本 | **v1.2.6（现行：第三轮复审收口——MAD v1 唯一 schema、`limits.f_*_hz`、DoaResult v1.1、单距离表、dBov；历史版本仅在附录 C）**；v1.0 起单一阵列前提已下沉为参考 profile |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 读者 | 系统架构师（主）、音频系统架构师、产品/法务（第 7 章） |
@@ -23,7 +23,7 @@
 4. **主链不变，但波束后端改为可插拔**：`VAD/DOA 门控 → 稳健 DS 骨架 →（GSC / MVDR / LCMV / DMA 之一）→ 单通道后滤波 → AGC`。**GSC 只是默认候选，不再是"已证明的最优主线"**——它在 DOA 误差、强混响、非平稳噪声、小孔径、多说话人下会失效（§12）。选型按 profile 用"场景 × 指标"矩阵评估后决定，代码生成只实例化选中的后端。
 5. **DOA 同样是可插拔后端**：GCC-PHAT / SRP-PHAT / MUSIC(ESPRIT) / CSSM-TOPS / 神经 DOA 统一接口，按 profile 与端到端指标选型，而不是固定一种（§13）。**原"SRP-PHAT 为主"降为默认候选。**
 6. **多几何基准矩阵**（第 5 章）：ULA-4 / UCA-4 / UCA-6 / **DMA-3（按 C-04）** × 16 kHz / 48 kHz 共 8 个 profile，统一基线 B0–B5、统一指标，并给出**每个 profile 的预期差异与失效边界**；用 4 类验证（参数化回归、物理标度不变性、交叉仿真、失效边界）证明"换参数仍成立"。v1.2 增加**近场 profile**（R1 @ 0.2/0.3/0.5/1 m，§14）与**指向性 profile**（R1-omni / R1-cardioid / R1-supercardioid，§15）。
-7. **近场与指向性都是一等参数**：`field=near` 走球面波导向 + `1/r` 幅度；`directivity` 让导向矢量变成 `D_i(f,θ,φ)·e^{−j2πfτ_i}`，全向只是默认值。**4 麦小孔径下不承诺稳定测距**（距离病态），只做"角度 + 距离分档"。
+7. **近场与指向性都是一等参数**：`array.near_field.mode=near` 走球面波导向 + `1/r` 幅度；`directivity` 让导向矢量变成 `D_i(f,θ,φ)·e^{−j2πfτ_i}`，全向只是默认值。**4 麦小孔径下不承诺稳定测距**（距离病态），只做"角度 + 距离分档"。
 8. **实现路径三阶段**（§16）：Python 浮点参考 → Python 定点 bit-true 黄金模型 → C/C++ 定点实现；C 浮点版保留为可选移植脚手架。Q 格式、舍入/饱和、溢出统计、SQNR 在 Python 侧建模，C 侧逐模块对齐，黄金向量上要求逐位一致或明确的 ±1 LSB。
 9. **端侧算力改成参数函数**：`Cost = f(M, N, hop, f_s, 更新周期)`，给显式分项（FFT/Beam/Cov/Solve/NLMS/Post/DOA；DOA 按总纲 v2.6 §3.4 的 `(fs/hop)·(A/24)·3·frame_len·log2(frame_len)`，A=72→41,472/帧）+ 4 个 profile 的实算值（**10.44 / 9.42 / 38.98 / 39.75 MMAC/s，均含 DOA**；R1 总口径 = 9.42 = DS 5.28 + DOA 4.15，先加后舍 9.4234，与总纲 v2.6 D-31 统一），不再给单一数字，也不并存第二个总口径。48 kHz + 1024 点约为 16 kHz + 512 点的 **4 倍**量级；**后端选择会再乘上 1.00×（DS）→1.70×（GSC）的系数**（§12.4）。
 10. **需要架构师给的输入形态变了**：从"告诉我几何"升级为**"按 array descriptor schema 填一份机器可读描述"**（第 9 章），它可以同时喂给仿真工具、评估工具与代码生成器；人读的图纸仍需要，但不再是算法的输入。
@@ -52,12 +52,14 @@
 
 ### 1.2 array descriptor（通用层的唯一阵列输入）
 
+> **schema 唯一性（D-01）**：本文件**只认 `MAD v1` 为生效 schema**，字段名、字段号、枚举一律以其为准；**不引用任何历史 schema（非 MAD）的字段名，也不设别名映射**（历史名不再出现在生效段落）。
+
 ```yaml
 profile_id: "R1-uca4-r32-16k"        # 实例层标识
 array:
   geometry: "uca"                    # uca | ula | uda | dma | custom
-  field: "near"                      # near | far
-  distance_range_m: [0.3, 3.0]       # near 时用于近场导向；far 时可省略
+  near_field: {mode: "near"}         # MAD v1 #51：far_field | near（不再使用旧字段 field）
+  nominal_range_m: 1.0               # MAD v1：产品路径唯一距离；近场导向只按此值生成
   coords_mm: [[32,0,0],[0,32,0],[-32,0,0],[0,-32,0]]   # 任意 3D；M 由长度决定
   normal_axis: [0,0,1]               # 阵列法向（决定方位/仰角语义与镜像模糊处理）
   plane: "coplanar"                  # coplanar | volumetric
@@ -80,7 +82,7 @@ algorithm:
   beam: {backend: "gsc", adaptive: "nlms", L: 4, mu: 0.01, leak: 1e-3}   # v1.2：backend 可插拔，见 §12
   cov:  {smoothing: 0.95, update_period: 8, loading: 1e-3}
   doa:  {estimator: "auto", update_ms: 100, smoothing: "median5+lp0.7", hysteresis_deg: 5}  # v1.2：见 §13
-  near_field: {distance_grid_m: [0.3, 0.5, 1.0], mode: "grid"}           # v1.2：见 §14（不承诺测距）
+  near_field: {range_sweep_m: [0.3, 0.5, 1.0]}                         # 仅 P0/P1 评估用（来自 PIPE）；不进产品生成物，见 §4.3
   postfilter: {type: "wiener", gamma: 1.5, gmin_db: -15}
   agc:  {target_dbov: -23, tau_s: 0.1}
 degrade:
@@ -100,8 +102,10 @@ codegen:
 | `d_min` / `d_max` | 所有阵元对的最小/最大欧氏距离 | 混叠上限 / 时延范围 |
 | `f_alias` | `c / (2·d_min)` | 空间混叠上限（**不再写死 3.5 kHz**） |
 | `TDOA_max_samples` | `f_s · d_max / c` | 判断 DOA 可行性（<1 sample → 禁用 TDOA 主路径） |
-| `λ_dmin_min`（低频有效性） | `f_low_gate = max(0.1·c/d_max, 150 Hz)`；DMA 另加 `f_dma_low = c/(2π·d_min)` | 低频不强滤的边界 |
-| **`f_dir`（方向分辨力下限）** | **`c / (2·d_max)`**（孔径 = λ/2 的频率） | **真正"有方向性"的起点**；与 `f_low_gate` 是两个量，见 §2.4 的说明 |
+| `λ_dmin_min`（低频有效性） | `f_gate = max(0.1·c/d_max, 150 Hz)`；DMA 另加 `f_dma_low = c/(2π·d_min)` | 低频不强滤的边界 |
+| **`f_dir`（方向分辨力下限）** | **`c / (2·d_max)`**（孔径 = λ/2 的频率） | **真正"有方向性"的起点**；与 `f_gate` 是两个量，见 §2.4 的说明 |
+
+> **命名（D-02）**：descriptor 字段一律用 MAD v1 名 —— **`limits.f_dir_hz`（#43）、`limits.f_gate_hz`（#44）、`limits.f_usable_hi_hz`（#45）**。下文公式与代码块里的 `f_dir` / `f_gate` / `f_usable_hi` 只是这三项的**简写记号**；写入 `ma_derived.json`、契约与报告时一律用带 `_hz` 的全名。**旧名 `f_low`、`f_low_gate`、`f_low_effective` 废止，不再使用。**
 | `AG_incoherent` | `10·log10(M)` | 非相干噪声阵列增益 |
 | `cond_bound` | 与小间距、校准误差相关的条件数估计 | 决定对角加载下限 |
 | `latency_ms`（`L_algo`） | **`1000·frame_len/f_s`（只计帧长，按架构师 D-04 决策①）** | 算法延迟契约（R1 = 32 ms，门槛 40 ms） |
@@ -153,7 +157,7 @@ codegen:
 | **非共面/3D 阵列** | `volumetric` | 无镜像，但通道数/标定要求高 | 直接 3D 搜索；几何条件数检查 |
 | **非均匀间距** | `custom` | `d_min` 由最近阵元对决定 → 混叠上限被最差间距拖低 | 派生量按 `d_min` 算（保守），并在报告中标注"受限于第 i/j 对" |
 | **间距 → 混叠上限** | 任意 | `f_alias = c/(2·d_min)`，DMA(1 cm) ≈ 17 kHz、UCA(r=3.2 cm) ≈ 3.8 kHz | 派生后写入频带策略（2.4），超限频段限增益 |
-| **阵列孔径 → 低频有效性** | 任意 | 小孔径低频无方向分辨力，强滤波放大误差 | 派生 `f_gate = max(0.1·c/d_max, 150 Hz)`（即 §2.4 的 `f_low_gate`，⟨R1⟩=536 Hz），以下不强滤。**旧式误写 `d_min`（会得 758 Hz）已按 OVERALL C-08 更正**；"有没有方向性"另由 `f_dir = c/(2·d_max)` 判定 |
+| **阵列孔径 → 低频有效性** | 任意 | 小孔径低频无方向分辨力，强滤波放大误差 | 派生 `f_gate = max(0.1·c/d_max, 150 Hz)`（即 §2.4 的 `f_gate`，⟨R1⟩=536 Hz），以下不强滤。**旧式误写 `d_min`（会得 758 Hz）已按 OVERALL C-08 更正**；"有没有方向性"另由 `f_dir = c/(2·d_max)` 判定 |
 
 ### 2.3 采样率特有问题
 
@@ -168,20 +172,20 @@ codegen:
 ### 2.4 频带策略由参数派生（替代原来写死的 300 Hz / 3.5 kHz）
 
 ```
-f_low_gate   = max(0.1·c/d_max, 150 Hz)           # 保守的门限：以下不做强空间滤波（工程裕量，不是物理分辨力）
+f_gate   = max(0.1·c/d_max, 150 Hz)           # 保守的门限：以下不做强空间滤波（工程裕量，不是物理分辨力）
 f_dir        = c/(2·d_max)                         # 方向分辨力下限：孔径 = λ/2 的频率，以下主瓣宽度 >120°，谈不上"指向"
 f_dma_low    = c/(2π·d_min)                        # 仅 DMA/微分波束族：低于此频率微分增益≈(2πfd/c)^n，无实用价值
 f_alias      = c/(2·d_min)                         # 以上出现栅瓣，限制波束增益上限
 f_usable_hi  = min(0.9·f_alias, 0.45·fs)           # 可用上界（同时受 Nyquist 限制）
 三段：
-  [0, f_low_gate)           → 只做通道一致性 + 单通道抑制
-  [f_low_gate, f_usable_hi) → 空间滤波主战场（GSC 全功率）
+  [0, f_gate)           → 只做通道一致性 + 单通道抑制
+  [f_gate, f_usable_hi) → 空间滤波主战场（GSC 全功率）
   [f_usable_hi, fs/2]       → 波束增益限幅（如 ≤3 dB），交给后滤波
 ```
 
-> **`f_low_gate` 与 `f_dir` 不是一回事（C-07 要消除的混淆）**：`f_low_gate` 是**保守工程门限**（有 5× 裕量的安全边界），`f_dir` 是**物理分辨力下限**（孔径=λ/2）。两者对 R1 相差 **5 倍**：`f_low_gate≈536 Hz`、`f_dir≈2.68 kHz`。**报告里禁止用 `f_low_gate` 描述"有没有方向性"**，只能说"以下不做强空间滤波"；想说"有方向性"必须引用 `f_dir`。
+> **`f_gate` 与 `f_dir` 不是一回事（C-07 要消除的混淆）**：`f_gate` 是**保守工程门限**（有 5× 裕量的安全边界），`f_dir` 是**物理分辨力下限**（孔径=λ/2）。两者对 R1 相差 **5 倍**：`f_gate≈536 Hz`、`f_dir≈2.68 kHz`。**报告里禁止用 `f_gate` 描述"有没有方向性"**，只能说"以下不做强空间滤波"；想说"有方向性"必须引用 `f_dir`。
 
-校验：R1（UCA-4, r=32 mm）→ `d_max=64 mm` → `f_low_gate≈536 Hz`、**`f_dir≈2.68 kHz`**、`f_alias≈3.79 kHz`、`f_usable_hi≈3.41 kHz`；DMA（**M=3、d=10 mm，按 C-04**）→ `d_max=20 mm` → `f_low_gate≈1.72 kHz`、**`f_dir≈8.58 kHz`**、`f_dma_low≈5.5 kHz`（微分波束要到 kHz 级才有实用指向性）、`f_alias≈17.2 kHz`、`f_usable_hi≈7.2 kHz@16k / 21.6 kHz@48k`。**同一套派生公式，两个 profile 得出完全不同的频带策略**——这正是通用层该有的行为。
+校验：R1（UCA-4, r=32 mm）→ `d_max=64 mm` → `f_gate≈536 Hz`、**`f_dir≈2.68 kHz`**、`f_alias≈3.79 kHz`、`f_usable_hi≈3.41 kHz`；DMA（**M=3、d=10 mm，按 C-04**）→ `d_max=20 mm` → `f_gate≈1.72 kHz`、**`f_dir≈8.58 kHz`**、`f_dma_low≈5.5 kHz`（微分波束要到 kHz 级才有实用指向性）、`f_alias≈17.2 kHz`、`f_usable_hi≈7.2 kHz@16k / 21.6 kHz@48k`。**同一套派生公式，两个 profile 得出完全不同的频带策略**——这正是通用层该有的行为。
 
 ### 2.5 主链与降级（v1.2：波束/DOA 均改为可插拔后端）
 
@@ -201,7 +205,7 @@ f_usable_hi  = min(0.9·f_alias, 0.45·fs)           # 可用上界（同时受 
 > **本节的每个数字都只对 R1 成立**，不得写入通用层结论，也不得作为其它 profile 的默认值。R1 的来源是现有参考设备（`usb_4_mic_array/odas.cfg` 的 ±32 mm 坐标，见 00-repo-analysis.md B8），其作用是"有一个可对照的实例"，不是产品定义。
 
 ### 3.1 R1 定义
-`geometry=uca`、`M=4`、`r=32 mm`（对边 64 mm，相邻 45.3 mm）、`fs=16 kHz`、`frame_len=512`、`hop=160`、`field=near (0.3~3 m)`、`coplanar`。
+`geometry=uca`、`M=4`、`r=32 mm`（对边 64 mm，相邻 45.3 mm）、`fs=16 kHz`、`frame_len=512`、`hop=160`、`array.near_field.mode=near`（`nominal_range_m=1.0 m`，评估可扫 0.3~3 m）、`coplanar`。
 
 > **帧参数口径（按 OVERALL C-05 `ms_locked`）**：16 kHz 下统一 **32 ms / 10 ms → 512 / 160**。`usb_4_mic_array/odas.cfg` 里的 `hopSize=128`（见 00-repo-analysis B8）是**参考设备的 ODAS 运行时配置**，不是本方案的帧参数；两者不可互相引用。
 
@@ -212,9 +216,9 @@ f_usable_hi  = min(0.9·f_alias, 0.45·fs)           # 可用上界（同时受 
 | `d_max` / `d_min` | 64 mm / 45.3 mm | 对边 / 相邻 |
 | `TDOA_max_samples` | **2.99**（@16 kHz） | 决定需要亚采样插值 |
 | `f_alias` | **3.79 kHz** | 3.79 kHz 以上栅瓣 |
-| `f_low_gate` | ≈536 Hz | 以下不高强度空间滤波（**保守门限，不等于"有方向性"**） |
-| **`f_dir`** | **≈2.68 kHz**（`c/(2·d_max)`） | **真正有方向分辨力的起点**；实测佐证：2 kHz 主瓣仍有 112°，3 kHz 收到 74°（00-repo-analysis A.2 #23/#35） |
-| `f_usable_hi` | ≈3.41 kHz | 空间滤波上限 |
+| `f_gate`（**`limits.f_gate_hz` #44**） | ≈536 Hz | 以下不高强度空间滤波（**保守门限，不等于"有方向性"**） |
+| **`f_dir`**（**`limits.f_dir_hz` #43**） | **≈2.68 kHz**（`c/(2·d_max)`） | **真正有方向分辨力的起点**；实测佐证：2 kHz 主瓣仍有 112°，3 kHz 收到 74°（00-repo-analysis A.2 #23/#35） |
+| `f_usable_hi`（**`limits.f_usable_hi_hz` #45**） | ≈3.41 kHz | 空间滤波上限 |
 | `AG_incoherent` | 6.0 dB（理论上限 `10·log10 M`） | **3 dB 为纯弥散场（diffuse）理论值 `[假定]`；5.6 dB 实测于 T60=0.3 s 的部分相干场（含直达声，A.2 #35 同批仿真），两者不构成"上限与超限"关系**——不要用 5.6 dB 反推"DS 已达到阵列增益上限" |
 | 镜像模糊 | **平面上下镜像** | 需仰角假设（80°~100°） |
 | 常规配置 | N=512, hop=160, GSC(L=4) | **`L_algo = frame_len/fs = 32 ms`**（只计帧长，契约 ≤40 ms 留 8 ms 余量）；hop=10 ms **不计入算法延迟**，只决定更新率（100 Hz）与算力，并在端到端预算中单列（§9.2.1）；依据：架构师 D-04 决策① |
@@ -224,7 +228,7 @@ f_usable_hi  = min(0.9·f_alias, 0.45·fs)           # 可用上界（同时受 
 | 换成 | descriptor 改动 | 派生量变化 | 算法影响 |
 |---|---|---|---|
 | ULA-4, d=46 mm, 48 kHz | `geometry=ula`、`coords`、`fs` | `TDOA_max=19.3`、`f_alias=3.73 kHz`、新增前后镜像 | DOA 需消歧；分数延时精度提升 |
-| DMA-3, d=10 mm, 16 kHz | `geometry=dma`、`coords`、`frame_len=256` | `d_max=20 mm`、`TDOA_max=**0.93**`、`f_alias=17.2 kHz`、`f_low_gate≈1.72 kHz`、`f_dir≈8.58 kHz`、`f_dma_low=5.5 kHz` | **禁用 GCC-PHAT**；启用微分波束/超指向；低频交给后滤波 |
+| DMA-3, d=10 mm, 16 kHz | `geometry=dma`、`coords`、`frame_len=256` | `d_max=20 mm`、`TDOA_max=**0.93**`、`f_alias=17.2 kHz`、`f_gate≈1.72 kHz`、`f_dir≈8.58 kHz`、`f_dma_low=5.5 kHz` | **禁用 GCC-PHAT**；启用微分波束/超指向；低频交给后滤波 |
 | UCA-6, r=50 mm, 48 kHz | `M=6`、`coords`、`fs` | `TDOA_max=14.0`、`f_alias=3.43 kHz` | 算力约 4.7 倍（第 8 章） |
 
 **代码不变、模板不变、只换 schema**——这是"通用能力"的可操作定义。
@@ -258,7 +262,7 @@ gen/
 | schema 字段 | 生成动作 |
 |---|---|
 | `coords_mm` + `fs` + `N` | 逐频点 `exp(−j2πfτ_i(θ))` → 量化成 Q15 表（方位分辨率可配，默认 5°） |
-| `field/distance_range_m` | `near` 时生成"距离分档 × 方位"的二维表（如 4 档距离），`far` 时只生成一维方位表 |
+| `array.near_field.mode` + `nominal_range_m` | **产品路径只生成一张表**：以 `nominal_range_m` 为唯一距离的"方位 × 频点"导向表；`far_field` 时退化为纯方位一维表。**评估侧的 `PIPE.range_sweep_m` 只用于仿真/评估，不参与生成**（不生成多档距离表） |
 | `array.directivity`（v1.2） | 逐阵元把 `D_i(f,θ,φ)` 乘进导向表：`analytic` 由类型+朝向解析生成；`measured` 时把实测复响应表重采样到"频点 × 方位"并量化；`none/omni` 生成全 1 增益（**不生成任何额外表**） |
 | `algorithm.beam.backend`（v1.2） | **只实例化被选中的后端**（`ds/mvdr/gsc/lcmv/dma`），未选中后端的模板不展开、不参与编译；`gsc` 时额外生成阻塞矩阵常量与 NT 补偿，`lcmv` 时生成约束矩阵 |
 | `algorithm.doa.estimator`（v1.2） | **只实例化被选中的估计器**；`auto` 时按 `TDOA_max_samples`、`M`、`f_alias` 选 `gcc_phat / srp / phase_slope`（MUSIC 需显式启用），结果写进 `ma_derived.json` |
@@ -287,7 +291,7 @@ gen/
 
 | 组 | profile | 与 R1 的差异 | 目的 |
 |---|---|---|---|
-| 近场（§14） | **N1 / N2 / N3 / N4** | 只改 `field=near` 与声源距离 **0.2 / 0.3 / 0.5 / 1.0 m**（几何、fs 全同 R1） | 量化"近场导向 vs 远场导向"的差异与距离失配鲁棒性；验证 `2D²/λ` 判据（R1：8 kHz ≈0.19 m、16 kHz ≈0.38 m） |
+| 近场（§14） | **N1 / N2 / N3 / N4** | 只改 `array.near_field.mode=near` 与 `nominal_range_m` = **0.2 / 0.3 / 0.5 / 1.0 m**（几何、fs 全同 R1） | 量化"近场导向 vs 远场导向"的差异与距离失配鲁棒性；验证 `2D²/λ` 判据（R1：8 kHz ≈0.19 m、16 kHz ≈0.38 m） |
 | 指向性（§15） | **DR-omni / DR-card / DR-super** | 只改 `directivity.type`（omni / cardioid / supercardioid，朝向沿法向或 45° 斜置） | 量化 DI、前后比、WNG、DOA 偏置的变化，以及朝向误差 ±15° 与模型失配（标称 heart 实为 omni）的代价 |
 
 > 近场组与指向性组都**不进入 P0 交付门槛**（P0 先跑通远场 + 全向主链），它们是 P1 的选型依据；但 descriptor 与代码生成模板从 P0 起就必须支持这两个字段（否则后期返工）。
@@ -305,7 +309,7 @@ gen/
 
 ### 5.3 预期差异（用于判断"实现是否合理"的对照表）
 
-| profile | `f_alias` | `f_low_gate` | `TDOA_max`(samples) | 预期 DOA MAE | 预期 iSNR 增益(10 dB, 弥散) | 备注 |
+| profile | `f_alias` | `f_gate` | `TDOA_max`(samples) | 预期 DOA MAE | 预期 iSNR 增益(10 dB, 弥散) | 备注 |
 |---|---|---|---|---|---|---|
 | R1 (UCA4/16k) | 3.79 kHz | 536 Hz | 2.99 | 8°~12° | DS 3 dB / GSC 5~7 dB | 与 v0.2 结论一致 |
 | R2 (UCA4/48k) | 3.79 kHz | 536 Hz | 8.96 | **5°~8°**（时延分辨率↑） | 与 R1 相近 | 带宽更宽但混叠不变 |
@@ -318,7 +322,7 @@ gen/
 
 > 表中"预期"来自公式推算与文献量级，**必须在 P0 用仿真标定后替换为实测值**；若某 profile 实测远优于预期（例如 DMA 拿到 8 dB 宽带有源增益），应首先怀疑实现有误（见 5.4 V4）。
 >
-> **注**：本表这一列是 `f_low_gate`（保守门限），**不是 `f_dir`**。要说"该 profile 在什么频率以上有方向分辨力"，须另按 `f_dir = c/(2·d_max)` 计算（R1≈2.68 kHz、U1≈3.73 kHz、D1≈5.72 kHz），两者不可互相替代（§2.4、附录 B）。
+> **注**：本表这一列是 `f_gate`（保守门限），**不是 `f_dir`**。要说"该 profile 在什么频率以上有方向分辨力"，须另按 `f_dir = c/(2·d_max)` 计算（R1≈2.68 kHz、U1≈3.73 kHz、D1≈5.72 kHz），两者不可互相替代（§2.4、附录 B）。
 
 ### 5.4 如何证明"通用层换参数仍成立"（四类验证）
 
@@ -473,8 +477,8 @@ Mem_bytes     ≈ K·M²·8 + K·M·8 + (M−1)·L·K·8 + M·N·2 + 2·K·M·8
 | 接口 | 说明 |
 |---|---|
 | `mic_frame` | `int16[M][frames]`，`M`/`fs`/`hop` 来自 descriptor；同步、无丢帧 |
-| `out_frame` | 增强后单通道，电平语义固定（−23 dBov 目标） |
-| `doa_meta` | `{azimuth, elevation, confidence, valid}`；**elevation 与镜像假设由 descriptor 决定是否输出** |
+| `out_frame` | 增强后单通道，电平语义固定：**挂接与验收一律用 dBov**（目标 −23 dBov）。**本文件不使用 dBFS**；若上游给出 dBFS，换算按 audio §5.1 的 `0 dBFS = 2^(bit−1) LSB`，在"满刻度=过载点"定义下 **数值相同**（`x dBFS ≡ x dBov`，16/24/32 bit 均成立），差异只出现在未采用该定义的表；crest 约定由上游给，本文件不假设 |
+| `doa_meta` | **即 CT-5 `DoaResult` v1.1 的投影**：`az_deg` / `el_deg` / `conf` / `valid` / `method` / `grid_step_deg` + **`candidates[]`** + 可选 `range_m` / `model`；**不另立字段名、不另立版本号**（只有 v1.1 一版）。`el_deg` 与镜像假设是否输出由 `array.near_field.mode` / 平面假设决定 |
 | `vad_meta` / `health` | 同 v0.2；`health` 增加 `profile_id` 与 `degrade_level` |
 
 ### 9.2.1 延迟与契约口径表（按架构师 D-04 决策①定稿）
@@ -489,7 +493,7 @@ Mem_bytes     ≈ K·M²·8 + K·M·8 + (M−1)·L·K·8 + M·N·2 + 2·K·M·8
 > **决策留痕**：早期草案曾按"帧 + 1 hop"把 R1 算成 42 ms 并报告与 ≤40 ms 冲突；架构师裁定采用**方案①（hop 不计入 `L_algo`）**，故 42 ms 的写法作废，hop 保持 160 不回退 128。任何后续文档不得再出现"R1 算法延迟 42 ms"。
 
 ### 9.3 控制接口（草案，参数从 schema 生成）
-`ma_create(cfg)` / `ma_process(...)` / `ma_get_doa(...)` / `ma_set_beam(az, force)` / `ma_set_degrade(level)` / `ma_get_derived(json_buf)` / `ma_get_state_size()`。**`ma_get_derived()` 输出派生量（f_alias/latency/内存/算力），供上层做预算与自检**。
+`ma_create(cfg)` / `ma_process(...)` / `ma_get_doa(...)` / `ma_set_beam(az, force)` / `ma_set_degrade(level)` / `ma_get_derived(json_buf)` / `ma_get_state_size()`。**`ma_get_derived()` 输出派生量（`limits.f_dir_hz` / `limits.f_gate_hz` / `limits.f_usable_hi_hz`、latency、内存、算力；字段名与 MAD v1 一致），供上层做预算与自检**。
 
 ### 9.4 数据交付清单（D1–D8 保留，D2 增加多 profile）
 D1 几何/结构 → 改为"descriptor + 图纸"；D2 真实录制需覆盖**每个立项 profile**（R1 已有条件）；D3 出厂输出仅 R1；D4 标定；D5 近讲参考；D6 唤醒词集；D7 端侧平台规格（**必须含"目标 profile 集"**，否则算力预算无法定）；D8 下游引擎接口。
@@ -542,7 +546,7 @@ D1 几何/结构 → 改为"descriptor + 图纸"；D2 真实录制需覆盖**每
 
 | # | 检查项 | v1.1 结论 | 是否受影响 |
 |---|---|---|---|
-| 1 | 8 个 profile 的派生量（`d_min/d_max`、`f_alias`、`TDOA_max`、`f_low_gate`、`f_usable_hi`） | 全部不变——B2 是**基线**，不参与任何派生量计算 | 否 |
+| 1 | 8 个 profile 的派生量（`d_min/d_max`、`f_alias`、`TDOA_max`、`f_gate`、`f_usable_hi`） | 全部不变——B2 是**基线**，不参与任何派生量计算 | 否 |
 | 2 | 8 个 profile 的算力/内存估算（统一分项后为 10.44 / **9.42** / 38.98 / 39.75 MMAC/s 含 DOA；D1 内存 28 KB，余 90~330 KB） | 口径变化（D-04 hop=160 + D-31 分项统一 + D-18 DMA M=3），非 B2 引起 | 否 |
 | 3 | 基线 B0/B1/B3/B4/B5 定义 | 不变 | 否 |
 | 4 | 基线 **B2** | **由"待编译"升级为"已验证可执行"**：+4.9 dB、RTF 0.28（离线、非实时） | **是（仅状态）** |
@@ -567,14 +571,14 @@ D1 几何/结构 → 改为"descriptor + 图纸"；D2 真实录制需覆盖**每
 
 | # | 检查项 | 结论 | 是否受影响 |
 |---|---|---|---|
-| 1 | 15 个 profile（8 主 + 4 近场 + 3 指向性）的派生量（`d_min/d_max`、`f_alias`、`TDOA_max`、`f_low_gate`、`f_usable_hi`） | **全部不变**（公式未改）；新增 4 个近场 profile 与 3 个指向性 profile，但它们**只改名 `field`/`directivity`，不改几何与 fs**，故派生量与 R1 同值 | 否（新增） |
+| 1 | 15 个 profile（8 主 + 4 近场 + 3 指向性）的派生量（`d_min/d_max`、`f_alias`、`TDOA_max`、`f_gate`、`f_usable_hi`） | **全部不变**（公式未改）；新增 4 个近场 profile 与 3 个指向性 profile，但它们**只改名 `field`/`directivity`，不改几何与 fs**，故派生量与 R1 同值 | 否（新增） |
 | 2 | 算力/内存估算（10.44 / 9.42 / 38.98 / 39.75 MMAC/s 含 DOA；D1 28 KB、余 90~330 KB） | R1 由 11.5→9.42（D-04 hop=160 + D-31 含 DOA 分项）；**后端倍数改为绝对分项**（DS 5.28 / MVDR 7.74 / GSC 8.98，不含 DOA；DMA 1.05~1.15×）与"估计器系数"（GCC 0.2×、SRP 0.6×、MUSIC 1.0×，相对 DOA 预算） | **是（口径再统一，见 §11.3）** |
 | 3 | 基线 B0–B5 定义 | 不变。新增 §12.3 的"后端对比"不是新基线，而是**同一基线族内的实现变体** | 否 |
 | 4 | 主链（§2.5） | **改**：GSC 由"主线"改为"默认候选"，DS 升级为"必须常驻的兜底"；新增后端/估计器统一接口 | **是（结构性）** |
 | 5 | 结论摘要（§0 第 4/5 条） | **改**：明确"GSC 未被证明普适"、"SRP 为默认候选而非唯一" | **是（结论降级）** |
 | 6 | 指标与门槛（§5.5） | 不变；新增"后端/估计器"作为报告的第四维，门槛仍按 profile 设定 | 否（扩展） |
 | 7 | 评估工具链（§6） | **升级**：pesq 0.0.4 / pystoi / soundfile / pyroomacoustics（源码可构建）全部实跑可用，并记录"PESQ 在混响场景不敏感"这一使用约束 | **是（状态+约束）** |
-| 8 | descriptor schema（§1.2） | **扩展**：新增 `directivity`、`beam.backend`、`doa.estimator`、`near_field` 四块；**旧字段全部保留**，缺省值等于 v1.1 行为（向后兼容） | **是（向后兼容扩展）** |
+| 8 | descriptor schema（§1.2） | **扩展**：新增 `directivity`、`beam.backend`、`doa.estimator`、`range_sweep_m` 四块；**字段名一律以 MAD v1 为准，不保留历史 schema 的旧名别名**（`field`→`near_field.mode`、`distance_range_m`→`nominal_range_m`） | **是（向后兼容扩展）** |
 | 9 | 代码生成（§4.3） | **改**：只实例化被选中的后端/估计器；指向性按类型选择"解析表/实测表/无表"三种生成路径 | **是（生成策略）** |
 | 10 | 复用与许可（第 7 章） | 不变。`pyroomacoustics` 的 `directivities` 模块（`CardioidFamily`/`MeasuredDirectivity`）确认为 MIT，可直接依赖 → 指向性章节能落地 | 否（增强） |
 | 11 | 风险登记 | 新增 R12（后端组合爆炸）、R13（评估过拟合）、R14（调参偏差）、R15（指向性失配）、R16（近场测距病态） | **是（新增）** |
@@ -692,7 +696,7 @@ health()         # {cond_R, wng_db, overflow_cnt, frozen, degrade_hint}
 
 ### 13.1 为什么 DOA 也必须可插拔
 
-固定单一 DOA 会和固定单一波束后端犯同样的错误：**DOA 的可用性完全由几何与采样率决定**。R1 的 `TDOA_max=2.99` 采样、D1 的 `TDOA_max=1.40` 采样，意味着 GCC-PHAT 在 D1 上**物理不可用**；反之 MUSIC 需要 `M > 源数` 且窄带/相干源假设，在混响下会给出伪峰。用一套估计器打天下必然在某个 profile 上失效。
+固定单一 DOA 会和固定单一波束后端犯同样的错误：**DOA 的可用性完全由几何与采样率决定**。R1 的 `TDOA_max=2.99` 采样、D1 的 `TDOA_max=**0.93**` 采样（M=3/d=10 mm），意味着 GCC-PHAT 在 D1 上**物理不可用**；反之 MUSIC 需要 `M > 源数` 且窄带/相干源假设，在混响下会给出伪峰。用一套估计器打天下必然在某个 profile 上失效。
 
 ### 13.2 候选集与统一接口
 
@@ -709,7 +713,7 @@ health()         # {cond_R, wng_db, overflow_cnt, frozen, degrade_hint}
 ```
 init(cfg)                     # 网格、频带、平滑参数、几何（含 directivity 修正）
 reset()
-estimate(X, vad) -> {az, el, confidence, candidates[], estimator_id}
+estimate(X, vad) -> CT-5 DoaResult v1.1  # az_deg/el_deg/conf/valid/method/grid_step_deg + candidates[] (+range_m/model)
 ```
 
 - `candidates` 输出**多峰候选**（不只一个角度），供上层在置信度低时做时序平滑或多峰保持。
@@ -755,7 +759,7 @@ estimate(X, vad) -> {az, el, confidence, candidates[], estimator_id}
 
 ---
 
-## 14. 近场扩展（field = near）
+## 14. 近场扩展（array.near_field.mode = near）
 
 ### 14.1 判据与 R1 的数值
 
@@ -791,7 +795,7 @@ a_i(f)     = ( ‖p_ref − s‖ / ‖p_i − s‖ ) · D_i(f,θ,φ) · exp(−j
 | 后端 | 近场扩展方式 | 注意事项 |
 |---|---|---|
 | DS | 直接把 `τ_i(θ,R)` 换成近场式（幅度项可选） | 最简单，先用它验证近场表是否正确 |
-| MVDR/MPDR | 导向矢量换近场式，协方差不变 | 近场下不同 `R` 的导向差异大 → 距离分档必须够密 |
+| MVDR/MPDR | 导向矢量换近场式，协方差不变 | 近场下不同 `R` 的导向差异大 → **距离失配**必须评估（多距离只在评估侧扫，不生成多档产品表） |
 | GSC | 阻塞矩阵要按**近场**导向构造；`R` 档位变化时需重算 | 近场 + 自适应 = 最容易自消的组合，谨慎 |
 | DMA | 近场意义有限（微分近似依赖平面波） | 近场不做 DMA |
 | DOA | 见 §13.3，近场下 GCC-PHAT 的"时延→角度"映射不再唯一 | 近场 DOA 必须"角度 + 距离"联合搜索或固定标称距离 |
@@ -802,13 +806,13 @@ a_i(f)     = ( ‖p_ref − s‖ / ‖p_i − s‖ ) · D_i(f,θ,φ) · exp(−j
 
 - 曲率引起的最大时延差 ≈ `d_max²/(2Rc)`；R1 在 `R=0.3 m` 时约 **0.02 采样**（16 kHz）——**远小于量化步长**。
 - 因此：**P0/P1 都不输出连续距离**，只支持
-  1. `mode="grid"`：离散距离档（如 0.15/0.3/0.5/1.0 m + far），逐档生成导向表，运行时按 DOA 置信度或外部提示（如"贴嘴/免提"）选档；
-  2. `mode="nominal"`：固定标称距离（如 0.3 m），把它当作"比远场更好的近似"。
+  1. **产品路径（唯一）**：`array.near_field.mode="near"` + `geometry.nominal_range_m` → 生成**一张**以该标称距离为中心的导向表，运行时**不做距离选档**（§4.3 已删除"多档距离表"的生成规则）；
+  2. **评估路径（不进生成物）**：多距离对比用 `PIPE.range_sweep_m`（如 0.15/0.3/0.5/1.0 m + far）在仿真里扫，用于量化"标称距离选错"的代价（§14.5 第 2 项）。
 - 若产品确实需要测距 → 必须增加孔径或通道数（`d_max` ↑），这属于**硬件需求变更**，不在算法侧承诺。
 
 ### 14.5 基准与阶段
 
-- **P0**：只跑远场主链（`field=far`），近场只做"表生成 + 数值一致性"冒烟（V1）。
+- **P0**：只跑远场主链（`array.near_field.mode=far_field`），近场只做"表生成 + 数值一致性"冒烟（V1）。
 - **P1**：跑 N1–N4（0.2/0.3/0.5/1.0 m）四组，指标：
   - 近场导向 vs 远场导向的 ΔSNR/STOI 差异（同一场景）；
   - **距离失配鲁棒性**：用 0.3 m 的表处理 0.2/0.5/1.0 m 的数据，指标下降幅度；
@@ -941,7 +945,7 @@ a_i(f,θ,φ) = D_i(f,θ,φ) · exp(−j2πf τ_i)
 
 | 术语 | 定义 | R1 取值 | 用法约束 |
 |---|---|---|---|
-| `f_low_gate`（`f_gate`） | `max(0.1·c/d_max, 150 Hz)`，**保守工程门限** | 536 Hz | 只能说"以下不做强空间滤波"；**不得**用它描述"有没有方向性" |
+| `f_gate`（`f_gate`） | `max(0.1·c/d_max, 150 Hz)`，**保守工程门限** | 536 Hz | 只能说"以下不做强空间滤波"；**不得**用它描述"有没有方向性" |
 | `f_dir` | `c/(2·d_max)`，孔径 = λ/2 的**物理分辨力下限** | **2.68 kHz** | 说"有方向性/能分辨角度"必须引用它 |
 | `f_dma_low` | `c/(2π·d_min)`，微分波束可用下限 | DMA 档：5.5 kHz | 仅用于 DMA/微分族 |
 
@@ -954,8 +958,9 @@ a_i(f,θ,φ) = D_i(f,θ,φ) · exp(−j2πf τ_i)
 | v1.0 | 2026-12-18 | **两层重构**：通用层（descriptor + 适用域 + 代码生成）+ 实例层（R1 profile）+ 8 profile 基准矩阵 + 参数化算力 | 用户纠偏"阵列参数是输入而非前提" |
 | **v1.1** | 2026-12-18 | ① 第 5.2/第 7 章 B2 状态升级为"已实装编译并跑通"；② 新增第 11 章回归检查（10 项，结论无回归）；③ 明确 B2 在通用层中属于"基线适配器"（不读 descriptor、不参与派生量） | 用户追问工具链为何装不上，要求实装验证并回归 |
 | **v1.2** | 2026-12-18 | ① **波束后端可插拔**（新增 §12，GSC 由"主线"降为"默认候选/待基准验证"，DS 升级为必须常驻的兜底）；② **DOA 估计器可插拔**（新增 §13，含端到端敏感度与分级筛选）；③ **近场扩展**（新增 §14，`2D²/λ` 数值、球面波导向、距离病态与"不承诺测距"）；④ **指向性阵元作为一等参数**（新增 §15，DI/前后比/WNG 验收与失配风险）；⑤ **实现路径三阶段**（新增 §16，Python 浮点 → 定点黄金模型 → C 定点，±1 LSB 白名单）；⑥ descriptor 扩展 `directivity`/`beam.backend`/`doa.estimator`/`near_field`；⑦ 第 5 章增 4 个近场 + 3 个指向性 profile；⑧ 第 6 章补评估工具实跑结果与"PESQ 在混响场景不敏感"约束；⑨ 风险表增 R12–R16；⑩ 回归检查升级为 §11.1/§11.2 | 环境兼容性实跑 + 架构师对 GSC/DOA 普适性的质疑 + 近场/指向性核实要求 |
-| **v1.2.1** | 2026-12-18 | ① §1.2 派生量表新增 **`f_dir = c/(2·d_max)`** 行；② §2.4 代码块新增 `f_dir` 行并把 `f_low_gate` 注释改为"保守工程门限，不是物理分辨力"，其后新增**加粗警示**（禁止用 `f_low_gate` 描述方向性）；③ §3.2 R1 表新增 `f_dir≈2.68 kHz` 并附实测佐证；④ 附录 B 新增"易混淆术语对"表（`f_low_gate`/`f_dir`/`f_dma_low` 的定义、取值、用法约束）。本轮**不改任何派生量公式与门槛值** | 系统架构师一致性审计 D-22 |
+| **v1.2.1** | 2026-12-18 | ① §1.2 派生量表新增 **`f_dir = c/(2·d_max)`** 行；② §2.4 代码块新增 `f_dir` 行并把 `f_gate` 注释改为"保守工程门限，不是物理分辨力"，其后新增**加粗警示**（禁止用 `f_gate` 描述方向性）；③ §3.2 R1 表新增 `f_dir≈2.68 kHz` 并附实测佐证；④ 附录 B 新增"易混淆术语对"表（`f_gate`/`f_dir`/`f_dma_low` 的定义、取值、用法约束）。本轮**不改任何派生量公式与门槛值** | 系统架构师一致性审计 D-22 |
 | **v1.2.2** | 2026-12-18 | 按计划漂移审计回写：**D-04**（16 kHz 帧参数 512/128 → **512/160**，同步 descriptor L73、§3.1 L203、§3.2 L219、§5.1 N/hop 列、§8.2 算力 11.5→**9.0**、§0#9、§12.4 联算，并加「odas.cfg 的 hop=128 是设备配置」注记）；**D-34**（§2.3 低频有效性分母 `d_min`→**`d_max`**，与 §2.4 一致）；**D-36**（§3.2 `AG_incoherent` 行加「3 dB 纯弥散 vs 5.6 dB 部分相干不构成上限关系」）；**D-25**（附录 B 术语引用改为本文件自身，00 无附录 B）；**D-22 复核**（§2.4/§3.2 已区分 `f_gate`/`f_dir`） | 系统架构师计划漂移审计 D-04/D-34/D-36 |
-| **v1.2.3** | 2026-12-18 | 按架构师决策回写：**D-04 决策①**（`L_algo = frame_len/fs` = 32 ms，hop 不计入算法延迟、单列进 `L_e2e`；新增 §9.2.1 延迟契约表，§1.2/§2.3/§3.2/§8.3 同步，"42 ms"作废）；**D-18**（D1/D2 改 **M=3**，`d_max=20 mm`、`f_dir=8.58 kHz`、`f_low_gate≈1.72 kHz`、`TDOA_max=0.93/2.80`；D1 写实"GCC-PHAT 硬性不可用"；新增风险 R17：DMA 的 DOA 无交叉校验）；**D-31 算力统一**（§8.1 显式分项 + §8.2 R1 分项表 + 四 profile 汇总；总口径 **9.42 含 DOA**，DS 5.27/GSC 8.98 仅作子项；§12.4 改绝对分项；§0#9、§11 回归同步） | 架构师 D-04/D-18/D-31 决策 |
+| **v1.2.3** | 2026-12-18 | 按架构师决策回写：**D-04 决策①**（`L_algo = frame_len/fs` = 32 ms，hop 不计入算法延迟、单列进 `L_e2e`；新增 §9.2.1 延迟契约表，§1.2/§2.3/§3.2/§8.3 同步，"42 ms"作废）；**D-18**（D1/D2 改 **M=3**，`d_max=20 mm`、`f_dir=8.58 kHz`、`f_gate≈1.72 kHz`、`TDOA_max=0.93/2.80`；D1 写实"GCC-PHAT 硬性不可用"；新增风险 R17：DMA 的 DOA 无交叉校验）；**D-31 算力统一**（§8.1 显式分项 + §8.2 R1 分项表 + 四 profile 汇总；总口径 **9.42 含 DOA**，DS 5.27/GSC 8.98 仅作子项；§12.4 改绝对分项；§0#9、§11 回归同步） | 架构师 D-04/D-18/D-31 决策 |
 | **v1.2.4** | 2026-12-18 | D-04/D-18 已由架构师确认闭合、结论不再改；本轮仅对 **DOA 分项构成**加标注：「按 `9·N·log2N` 反推，待总纲确认」共 7 处（§0#9、§8.1 代码块/口径第 1 条/第 3 条、§8.2 标题/分项表 DOA 行/汇总表题），**9.42 与 5.27/4.15 数值锁定不动**，反推式不作为定论 | 架构师确认（D-31 DOA 原文待取） |
 | **v1.2.5** | 2026-12-18 | 按总纲 v2.6 §3.4 L506 的 DOA 原式改写：`DOA=(fs/hop)·(A/24)·3·frame_len·log2(frame_len)`，A=72→41,472/帧→4.15 MMAC/s；删除 `9·N·log2N` 普适式与全部"反推/待确认"标注，说明 **9 是 A=72 时 `(A/24)·3` 的合成值、A 只经"24 方位/块"进入、属粗扫 3 块再细化的建模假设（非 72 点逐点 SRP）**；**DS 小计 5.27→5.28**（先加后舍，5.2762+4.1472=9.4234→9.42，**不出现 9.43**）；新增风险 R18（72 点全扫 ≈33 MMAC/s、总口径 ≈38.45） | 架构师提供 DOA 原式 |
+| **v1.2.6** | 2026-12-18 | 第三轮复审 6 条收口：D-01 只认 MAD v1（删 `field`/`distance_range_m`，历史 schema 引用清零）；D-02 派生上限字段统一 `limits.f_dir_hz`(#43)/`limits.f_gate_hz`(#44)/`limits.f_usable_hi_hz`(#45)，旧名仅留一行别名注；D-05 只认 `DoaResult` v1.1；D-08 产品路径只生成一张 `nominal_range_m` 距离表、删多档规则、`range_sweep_m` 仅评估；D-27 统一 dBov 并给 dBFS 换算；D-18 残留 `1.40`→`0.93`。数值与结论零改动 | 第三轮复审 |
