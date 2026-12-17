@@ -7,7 +7,7 @@
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 定位 | 本工程的第一步：先看清 9 个原始仓库的真实能力边界，再据此做技术路线取舍 |
-| 关联文档 | [`mic-array-algorithm-plan.md`](mic-array-algorithm-plan.md)（方案，ALG-PLAN-001；**实际文件名无 `01-` 前缀**，v1.2.2 更正）——其第 2、4 章结论全部以本文为证据；修订见 `02-revision-note-v1.0.md` / `03-fix-note-v1.2.1.md` / `04-drift-fix-note-v1.2.2.md` |
+| 关联文档 | [`mic-array-algorithm-plan.md`](mic-array-algorithm-plan.md)（方案，ALG-PLAN-001；**实际文件名无 `01-` 前缀**）——其第 2、4 章结论全部以本文为证据；修订说明见 `02-revision-note-v1.0.md`（v1.0 重构）、`03-fix-note-v1.2.1.md`（D-22/T-2）、`04-drift-fix-note-v1.2.2.md`（D-23/24/25/36）、`05-drift-fix-note-v1.2.3.md`（延迟/算力/DMA）、`06-fix-note-v1.2.4.md`（DOA 标注版）、`07-fix-note-v1.2.5.md`（DOA 原式版） |
 | 约束 | **只读分析，未改动任何仓库代码**；所有"打补丁验证可运行性"均在 `/tmp` 副本中进行（见附录 A） |
 
 ---
@@ -275,7 +275,7 @@
   4. 换 **`cython>=3`** 后**构建成功**（`pyroomacoustics-0.0.0`）。
   - 随后跑仓库自带测试子集（`tests/test_anechoic_room.py`、`tests/test_build_rir.py`、`tests/doa`）：**44 passed, 2.38 s**，仅 2D 房间弃用警告与一处病态矩阵 `LinAlgWarning`。
   - 另实测一条**评估链路**（16 kHz、4 麦 UCA r=32 mm、T60=0.3 s、单麦 SNR 5 dB）：DS 波束 **ΔSNR +5.6 dB**（1 m）、+5.7 dB（0.5 m）、+5.2 dB（0.25 m）；STOI 0.499→0.593（近场导向）/0.498（远场导向，1 m）；SRP-PHAT **DOA 误差 1.0°**（1 m 与 0.5 m）。→ 落在 `AG_incoherent=6 dB` 的理论上限**以下**，量级相符。
-    - **口径限定（v1.2.2，D-36）**：6 dB 是**非相干/纯弥散场**的 `10·log10 M` 上限；而 +5.6 dB 实测于 **T60=0.3 s 的部分相干场**（直达声占主导、反射使通道间相关性升高）**且导向角已知**。因此 5.6 dB **既不是"接近上限"的证据，也不构成"超出上限"**——两类场不能直接比大小。要判"DS 是否达到上限"，须在纯弥散场（如 T60≫1 s、声源距离 ≫ 临界距离）下复测。
+    - **口径限定（D-36）**：6 dB 是**非相干/纯弥散场**的 `10·log10 M` 上限；而 +5.6 dB 实测于 **T60=0.3 s 的部分相干场**（直达声占主导、反射使通道间相关性升高）**且导向角已知**。因此 5.6 dB **既不是"接近上限"的证据，也不构成"超出上限"**——两类场不能直接比大小。要判"DS 是否达到上限"，须在纯弥散场（如 T60≫1 s、声源距离 ≫ 临界距离）下复测。
 - **结论**：B3 是**唯一可以既用 wheel 又用源码构建、且有完整测试套件**的仓库；CI 里自建只需记住 `DEBUG=0` + `cython>=3` 两条。
 
 #### ⑤ 可复用点
@@ -755,7 +755,7 @@ Octave 9.4.0 + signal 1.4.6 / statistics 1.7.3 / control 4.1.1 / communications 
 TensorFlow：2.3 可装（py3.8 + protobuf pin，B9 于 TF2 下 `batch_dot` 断裂）；**1.12 不可装**（仅支持 py≤3.7）
 评估链：pystoi 0.4.x / pesq 0.0.4（需 python3.13-dev）/ soundfile / matplotlib 均可用
 注：apt 默认源(mirrors.volces.com:80)不可达，需改用 HTTPS 镜像 + 本地 HTTP 代理(127.0.0.1:18080)，见 A.5
-注：v1.2.2 起本环境块与正文一致；旧句"无 MATLAB/Octave；TF 1.12/2.3 不可安装"已作废（D-24）
+注：本环境块与正文一致；旧句"无 MATLAB/Octave；TF 1.12/2.3 不可安装"已作废（D-24）
 ```
 
 ### A.2 命令与结果
