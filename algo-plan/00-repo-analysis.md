@@ -3,11 +3,11 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | REPO-ANA-001 |
-| 版本 | **v1.2.1**（v1.2.1：一致性审计修正 D-22/T-2，见 `03-fix-note-v1.2.1.md`） |
+| 版本 | **v1.2.2**（v1.2.2：计划漂移审计 D-23/D-24/D-25/D-36 回写，见 `04-drift-fix-note-v1.2.2.md`） |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 定位 | 本工程的第一步：先看清 9 个原始仓库的真实能力边界，再据此做技术路线取舍 |
-| 关联文档 | `01-mic-array-algorithm-plan.md`（方案，ALG-PLAN-001）——其第 2、4 章结论全部以本文为证据 |
+| 关联文档 | [`mic-array-algorithm-plan.md`](mic-array-algorithm-plan.md)（方案，ALG-PLAN-001；**实际文件名无 `01-` 前缀**，v1.2.2 更正）——其第 2、4 章结论全部以本文为证据；修订见 `02-revision-note-v1.0.md` / `03-fix-note-v1.2.1.md` / `04-drift-fix-note-v1.2.2.md` |
 | 约束 | **只读分析，未改动任何仓库代码**；所有"打补丁验证可运行性"均在 `/tmp` 副本中进行（见附录 A） |
 
 ---
@@ -274,7 +274,8 @@
   3. 装 `cython<3` 后仍失败：**Cython<3 生成的 C 与 CPython 3.13 C-API 不兼容**（`_PyInterpreterState_GetConfig`、`_PyLong_AsByteArray` 签名变化）；
   4. 换 **`cython>=3`** 后**构建成功**（`pyroomacoustics-0.0.0`）。
   - 随后跑仓库自带测试子集（`tests/test_anechoic_room.py`、`tests/test_build_rir.py`、`tests/doa`）：**44 passed, 2.38 s**，仅 2D 房间弃用警告与一处病态矩阵 `LinAlgWarning`。
-  - 另实测一条**评估链路**（16 kHz、4 麦 UCA r=32 mm、T60=0.3 s、单麦 SNR 5 dB）：DS 波束 **ΔSNR +5.6 dB**（1 m）、+5.7 dB（0.5 m）、+5.2 dB（0.25 m）；STOI 0.499→0.593（近场导向）/0.498（远场导向，1 m）；SRP-PHAT **DOA 误差 1.0°**（1 m 与 0.5 m）。→ 与 5.2 的"AG_incoherent=6 dB 上限"一致（混响+DS 实得 5.6 dB）。
+  - 另实测一条**评估链路**（16 kHz、4 麦 UCA r=32 mm、T60=0.3 s、单麦 SNR 5 dB）：DS 波束 **ΔSNR +5.6 dB**（1 m）、+5.7 dB（0.5 m）、+5.2 dB（0.25 m）；STOI 0.499→0.593（近场导向）/0.498（远场导向，1 m）；SRP-PHAT **DOA 误差 1.0°**（1 m 与 0.5 m）。→ 落在 `AG_incoherent=6 dB` 的理论上限**以下**，量级相符。
+    - **口径限定（v1.2.2，D-36）**：6 dB 是**非相干/纯弥散场**的 `10·log10 M` 上限；而 +5.6 dB 实测于 **T60=0.3 s 的部分相干场**（直达声占主导、反射使通道间相关性升高）**且导向角已知**。因此 5.6 dB **既不是"接近上限"的证据，也不构成"超出上限"**——两类场不能直接比大小。要判"DS 是否达到上限"，须在纯弥散场（如 T60≫1 s、声源距离 ≫ 临界距离）下复测。
 - **结论**：B3 是**唯一可以既用 wheel 又用源码构建、且有完整测试套件**的仓库；CI 里自建只需记住 `DEBUG=0` + `cython>=3` 两条。
 
 #### ⑤ 可复用点
@@ -729,12 +730,12 @@ Mic5: ( 0.000, 0.032, 0)
 
 | 方案结论 | 本文证据 |
 |---|---|
-| 主线选 **GSC** 而非纯 MVDR（§2.3） | B1：`MVDR()` 实为 MPDR（协方差取混合信号）→ 目标自消风险；B2：工业级方案用的是"加权 DS + 稳健平滑"，不是 MVDR；B4：稳健超指向需正则化才可用 |
-| **DOA 用 GCC-PHAT 为主 + 时间平滑/置信度门控**（§2.2） | B2：两级 Viterbi + N-best 是成熟做法（`tdoa.cc:698/766`）；B3 实测：混响下 SRP 会出镜像解（估 227° vs 真 35°） |
+| 主链骨架选 **DS（兜底，永远可用）**；**GSC 为默认候选、需基准验证后才定主线**（§2.5、§12） | B1：`MVDR()` 实为 MPDR（协方差取混合信号）→ 目标自消风险；B2：工业级方案用的是"加权 DS + 稳健平滑"，不是 MVDR；B4：稳健超指向需正则化才可用 |
+| **DOA 以 SRP-PHAT 为稳健默认候选，GCC-PHAT 降为低成本基线**（§13） | B2：两级 Viterbi + N-best 是成熟做法（`tdoa.cc:698/766`）；B3 实测：混响下 SRP 会出镜像解（估 227° vs 真 35°）→ 必须配平滑与置信度门控 |
 | **后滤波是必须项**（§2.3） | B1：弥散场下 MWF/后滤波贡献显著（Oracle 上界可量化）；B3：`denoise/` 三种方法可直接借用 |
 | **不做神经波束（第一版）**（§2.2） | B9：唯一 DL 仓库是毫米波且不可运行；B5：CGMM mask 也只是离线 teacher |
-| **阵列几何按 r≈3.2 cm、混叠 3.79 kHz、TDOA 3.0 samples 建模**（§2.1、A1） | B8 `odas.cfg` 的实测坐标（±32 mm）→ 与方案假设误差 < 2% |
-| **B2 基线必须编译 BeamformIt**（§3.3） | B2：需 libsndfile-dev + cmake（本机缺，需容器补齐） |
+| **阵列几何按 profile 建模（R1 = UCA-4 / r=32 mm / 16 kHz；混叠 3.79 kHz、TDOA 2.99 samples）**（§3.2 的 R1，已非全局假设） | B8 `odas.cfg` 的实测坐标（±32 mm）；v1.0 起这些数字只对 R1 成立 |
+| **B2 基线必须编译 BeamformIt**（§5.2） | B2：**v1.1 已实装编译并跑通**（gcc14 + libsndfile-dev，+4.9 dB、RTF 0.28），见 B2 ④ 与附录 A.2 #12–#17 |
 | **B4 是产品级上限基线**（§3.3） | B8：出厂已具备 AEC/NS/AGC/DOA（40 个参数），不是裸麦 |
 | **仿真工具用 pyroomacoustics 封装**（§6.5） | B3：ISM 7 ms/RIR、DOA 0.02 s、wheel 可装、MIT |
 | **评估工具需自带 STOI/PESQ**（§3.4） | B3：`metrics.py` 无 STOI、`pesq()` 依赖未分发的二进制 |
@@ -747,11 +748,14 @@ Mic5: ( 0.000, 0.032, 0)
 
 ### A.1 环境
 ```
-Python 3.13.5 / venv at /tmp/venv-tools
-numpy 2.5.3, scipy 1.18.0, pyroomacoustics 0.11.0(wheel)
+Python 3.13.5 / venv at /tmp/venv-tools；另 7 个按仓库隔离的 venv（/tmp/venv-<repo>）
+numpy 2.5.3, scipy 1.18.0, pyroomacoustics 0.11.0(wheel) + 源码构建(0.0.0)
 gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （v1.1 起已安装）
-无 MATLAB/Octave；TF 1.12/2.3 不可安装
+Octave 9.4.0 + signal 1.4.6 / statistics 1.7.3 / control 4.1.1 / communications 1.2.7（v1.2 已装，B6/B7/B9 实跑）
+TensorFlow：2.3 可装（py3.8 + protobuf pin，B9 于 TF2 下 `batch_dot` 断裂）；**1.12 不可装**（仅支持 py≤3.7）
+评估链：pystoi 0.4.x / pesq 0.0.4（需 python3.13-dev）/ soundfile / matplotlib 均可用
 注：apt 默认源(mirrors.volces.com:80)不可达，需改用 HTTPS 镜像 + 本地 HTTP 代理(127.0.0.1:18080)，见 A.5
+注：v1.2.2 起本环境块与正文一致；旧句"无 MATLAB/Octave；TF 1.12/2.3 不可安装"已作废（D-24）
 ```
 
 ### A.2 命令与结果
@@ -825,3 +829,4 @@ gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （
 | **v1.2** | 2026-12-18 | ① **新增 §1.1"场假设与麦克风指向性假设"两列**（逐仓给证据到文件/行，9 仓全覆盖）；② **B6/B7/B9 的 `.m` 全部实跑**（Octave 9.4；B6 需 4 类兼容补丁并给出数值校核，B7 5/5 跑通，B9 3/4 跑通 + 发现仓库缺 `mytoc.m`）；③ **B1/B3/B4/B5/B8/B9 逐个独立 venv 实跑**（B1 测试+示例、B3 wheel+源码构建+44 tests、B4 3 处 API 断裂、B5 4 处断裂、B8 需真机、B9 TF2.3 具体失败点）；④ 评估工具链（pesq/pystoi/soundfile/matplotlib/pyroomacoustics）可用性 + 一次最小评估数值；⑤ §3.3 环境表与附录 A.2（新增 #18–#34）更新；⑥ 9 仓工作区**零改动**（全部在 `/tmp` 副本或独立 venv） | 用户要求补齐环境兼容性验证，"能跑的都实际跑一遍" |
 
 | **v1.2.1** | 2026-12-18 | ① **D-22 修正**：`f_gate`（`f_low_gate`=536 Hz，保守门限）与 `f_dir`（=2.68 kHz，方向分辨力下限）在全篇分述，不再混用；② **T-2 修正**：新增 A.2 条目 **#35**（numpy 侧波束图，含命令/输入/输出/口径，与 #23 对应），归档 `evidence/pra_alias_check.py` + `.log`；数字按归档日志更正为 302.0°/114.0°/75.0°；③ 一致性扫描通过（无未编号实测数字、无 `f_gate` 残留） | 系统架构师一致性审计 D-22 / T-2 |
+| **v1.2.2** | 2026-12-18 | 按计划漂移审计回写本人负责条目：**D-23**（结论溯源表：GSC→默认候选、SRP-PHAT→稳健默认、GCC→低成本基线；顺带修正同表两行已失效表述「B2 需容器补齐」「几何为全局假设」）；**D-24**（附录 A.1 环境块改为 Octave 9.4.0 / TF2.3 可装、TF1.12 不可装）；**D-25**（L10 文件名去掉不存在的 `01-` 前缀）；**D-36**（B3 评估链路 +5.6 dB 的场类型口径，与 6 dB 弥散上限不构成超限关系） | 系统架构师计划漂移审计 D-23/D-24/D-25/D-36 |
