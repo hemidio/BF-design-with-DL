@@ -4,7 +4,7 @@
 |---|---|
 | 文档编号 | REV-001 |
 | 日期 | 2026-12-18 |
-| 对应方案 | `mic-array-algorithm-plan.md`（ALG-PLAN-001）**v1.2**（正文为 v0.2→v1.0 的重构说明，v1.2 增补见文末附录） |
+| 对应方案 | `mic-array-algorithm-plan.md`（ALG-PLAN-001）**v1.2.1**（正文为 v0.2→v1.0 的重构说明，v1.2 增补见文末附录，v1.2.1 修正见 `03-fix-note-v1.2.1.md`） |
 | 触发原因 | 用户方向性纠偏：v0.2 把 4 麦圆环 / r≈3.2 cm / 16 kHz 当成**全局前提**，而目标是**通用能力**——阵列形式与参数是输入，算法核按参数生成/配置出特化模块 |
 | 修订范围 | 结构重组 + 关键结论下沉/改写；**未整篇重写**，主链、评估体系、复用与许可等章节以保留为主 |
 
@@ -93,7 +93,7 @@ v0.2 的错误不在数字算错，而在**把实例当成了前提**：
 
 | profile | 几何/参数 | fs | `f_alias` | `TDOA_max`(采样) | 预期主要差异 |
 |---|---|---|---|---|---|
-| R1 | UCA-4, r=32 mm | 16 k | 3.79 kHz | 2.99 | 参考设备；低频 >536 Hz 才有方向性 |
+| R1 | UCA-4, r=32 mm | 16 k | 3.79 kHz | 2.99 | 参考设备；`f_low_gate`≈536 Hz 以下不做强空间滤波，**真正有方向性要到 `f_dir`≈2.68 kHz**（`c/(2·d_max)`，两者不是同一个量，见方案 §2.4） |
 | R2 | 同 R1 | 48 k | 3.79 kHz | 8.96 | DOA 精度提升，混叠不变 |
 | U1 | ULA-4, d=46 mm | 16 k | 3.73 kHz | 6.40 | **前后镜像二义** |
 | U2 | ULA-4, d=46 mm | 48 k | 3.73 kHz | 19.3 | 端射方向退化 |
@@ -149,7 +149,7 @@ v0.2 的错误不在数字算错，而在**把实例当成了前提**：
 | Octave 9.4.0（+signal/statistics/control/communications） | 已装。**B6**：两示例分别产出 6 / 13 张图，需 4 类补丁（HG2 属性 264+13 处、`colorbar`、`colormap` 句柄、`addlistener` 事件）；**B7**：5/5 脚本跑通（1 个需 `pkg load communications`）；**B9**：3/4 跑通（`gen_samples` 需补仓库缺失的 `mytoc.m`） |
 | Python 逐仓 venv（7 个） | `beamformers`✓（测试 1 例 + 示例 7 个输出 wav，`TD_*` 逐样本实现 >15 min 未完成）；`BForSE`✓（3 脚本全产出，4 处 API 断裂）；`beamforming_2`✓（3 处断裂 + `python3-tk`）；`pyroomacoustics`✓（wheel 与**源码构建**双通，仓库自带 **44 tests passed**，源码构建需 `DEBUG=0` + `cython>=3`）；`usb_4_mic_array`→`No device found`（需真机）；`BF-design-with-DL`→ py3.8+TF2.3 可装，但 `batch_dot` 语义不兼容，报 `[10,1,64] vs [64,10,1]` |
 | 评估工具 | `pesq 0.0.4`（需 `python3.13-dev`）、`pystoi`、`soundfile`、`matplotlib`、`pyroomacoustics` 全部可用；一次最小评估：**ΔSNR +5.6 dB**、STOI 0.499→0.593、SRP DOA 误差 **1.0°**；**PESQ 1.02→1.02（混响主导，不敏感）** |
-| 交叉验证 | Octave 独立实现的 4 麦 UCA 波束图（291.5°/112.5°/74.0°）与 numpy 实现（302.5°/114.5°/75.5°）一致；两者都在 **3.75 kHz 附近出现栅瓣** → 与派生量 `f_alias=3.79 kHz` 吻合（**两套独立实现证明派生公式正确**） |
+| 交叉验证 | Octave 实现（A.2 #23）与 numpy 实现（A.2 #35，证据脚本 `evidence/pra_alias_check.py`）的 4 麦 UCA 波束图：2/3 kHz 的 −3 dB 主瓣宽度 **112.5° vs 114.0°**、**74.0° vs 75.0°**（差 ≤1.5°）；1 kHz 为 291.5° vs 302.0°（主瓣极宽、−3 dB 交点平缓，属测量敏感度差异，非实现差异）；两者都在 **3.75 kHz 附近出现栅瓣** → 与派生量 `f_alias=3.79 kHz` 吻合（**两套独立实现证明派生公式正确**） |
 
 ### 2. 结构性修订 1：波束后端可插拔（方案 §12）
 

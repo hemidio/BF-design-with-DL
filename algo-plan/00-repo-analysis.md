@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | REPO-ANA-001 |
-| 版本 | **v1.2**（v1.2：Octave 与 7 个 Python venv 全部实跑，新增"场假设/指向性"两列，见附录 C） |
+| 版本 | **v1.2.1**（v1.2.1：一致性审计修正 D-22/T-2，见 `03-fix-note-v1.2.1.md`） |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 定位 | 本工程的第一步：先看清 9 个原始仓库的真实能力边界，再据此做技术路线取舍 |
@@ -792,6 +792,7 @@ gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （
 | 32 | B3 | `DEBUG=0 pip install --no-build-isolation .`（`cython>=3`） | **源码构建成功**；`pytest tests/test_anechoic_room.py tests/test_build_rir.py tests/doa` → **44 passed, 2.38 s** |
 | 33 | 评估 | `pesq 0.0.4`（需 `python3.13-dev`）/ `pystoi` / `soundfile` / `matplotlib` | 全部可用；最小评估：**ΔSNR +5.6 dB**（1 m DS）、STOI 0.499→0.593、SRP DOA 误差 **1.0°**；PESQ 1.02→1.02（混响主导，不敏感） |
 | 34 | B8 | `python tuning.py --help`（venv: pyusb 1.0.2 + click 7.0） | **`No device found`**（需真机，依赖本身安装正常） |
+| **35** | **numpy 侧波束图复核（T-2 补齐）** | `python evidence/pra_alias_check.py`（仅需 numpy；脚本与日志随文档归档：`algo-plan/evidence/pra_alias_check.py`、`pra_alias_check.log`） | **输入**：无外部数据，解析理想单源 CSM `R=a₀a₀ᴴ`，`a₀` 为 `phi=0` 导向矢量；4 麦 UCA `r=32 mm`（`d_max=64 mm`，`c=343`），`phi` 网格 0.5°。**输出**：−3 dB 主瓣宽度 **302.0°@1 kHz / 114.0°@2 kHz / 75.0°@3 kHz / 59.0°@3.75 kHz / 56.0°@4 kHz / 37.0°@6 kHz**；90° 归一化响应 **0.694 / 0.151 / 0.035 / 0.345 / 0.489 / 0.865**；180° 响应 0.482 / 0.023 / 0.001 / 0.119 / 0.239 / 0.749。与 #23（Octave）**同口径**（同为 −3 dB 功率宽度、同为单源理想 CSM、同为 `phi` 扫描），2/3 kHz 差 ≤1.5°；1 kHz 差 10.5°（主瓣极宽、−3 dB 交点平缓所致的测量敏感度差异） |
 
 ### A.3 仓库零改动声明
 - 所有修补均在 `/tmp/run/{beamformers,bfse,bf2}` 副本上完成；BeamformIt 的编译与运行在 `/tmp/build/BeamformIt` 副本中进行（独立 `build/` 目录），**9 个原始仓库 `git status` 均干净**。
@@ -823,3 +824,4 @@ gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （
 | **v1.1** | 2026-12-18 | ① B2 由"未编译"改为**已编译并跑通**（含命令、TDOA 对比、+4.9 dB、RTF 0.28、两个使用坑）；② 总览矩阵 B2 行、§3.3 环境表、附录 A.1/A.2/A.4 同步更新；③ 新增 A.5 网络问题可复现记录；④ 明确 B2 可用于**离线基线**但**不可实时**。其余 8 仓结论**未变**（回归见方案 v1.1 第 11 章） | 用户追问工具链为何装不上，要求在沙箱实装并验证 |
 | **v1.2** | 2026-12-18 | ① **新增 §1.1"场假设与麦克风指向性假设"两列**（逐仓给证据到文件/行，9 仓全覆盖）；② **B6/B7/B9 的 `.m` 全部实跑**（Octave 9.4；B6 需 4 类兼容补丁并给出数值校核，B7 5/5 跑通，B9 3/4 跑通 + 发现仓库缺 `mytoc.m`）；③ **B1/B3/B4/B5/B8/B9 逐个独立 venv 实跑**（B1 测试+示例、B3 wheel+源码构建+44 tests、B4 3 处 API 断裂、B5 4 处断裂、B8 需真机、B9 TF2.3 具体失败点）；④ 评估工具链（pesq/pystoi/soundfile/matplotlib/pyroomacoustics）可用性 + 一次最小评估数值；⑤ §3.3 环境表与附录 A.2（新增 #18–#34）更新；⑥ 9 仓工作区**零改动**（全部在 `/tmp` 副本或独立 venv） | 用户要求补齐环境兼容性验证，"能跑的都实际跑一遍" |
 
+| **v1.2.1** | 2026-12-18 | ① **D-22 修正**：`f_gate`（`f_low_gate`=536 Hz，保守门限）与 `f_dir`（=2.68 kHz，方向分辨力下限）在全篇分述，不再混用；② **T-2 修正**：新增 A.2 条目 **#35**（numpy 侧波束图，含命令/输入/输出/口径，与 #23 对应），归档 `evidence/pra_alias_check.py` + `.log`；数字按归档日志更正为 302.0°/114.0°/75.0°；③ 一致性扫描通过（无未编号实测数字、无 `f_gate` 残留） | 系统架构师一致性审计 D-22 / T-2 |
