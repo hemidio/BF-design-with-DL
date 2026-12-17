@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | REPO-ANA-001 |
-| 版本 | v1.0 |
+| 版本 | **v1.1**（v1.1：B2 已实装工具链并编译跑通，见附录 C） |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 定位 | 本工程的第一步：先看清 9 个原始仓库的真实能力边界，再据此做技术路线取舍 |
@@ -48,7 +48,7 @@
 | # | 仓库 | 语言 / 规模 | 定位 | 可运行性（实测） | 许可证 | 复用等级 | 本项目中扮演的角色 |
 |---|---|---|---|---|---|---|---|
 | B1 | `beamformers` | Python / 1040 行 | 经典波束成形教学级实现 | ✅ 测试通过（1 例，0.74 s） | MIT | **A + B** | 离线 MVDR/GEV 与 Oracle 上界对标 |
-| B2 | `BeamformIt` | C++ / 7957 行 | 离线会议录音盲波束成形 | ⚠️ 需 libsndfile-dev + gcc（本机无工具链） | Apache-2.0 | **B** | 稳健 TDOA + Viterbi 平滑的结构蓝本；基线 B2 |
+| B2 | `BeamformIt` | C++ / 7957 行 | 离线会议录音盲波束成形 | ✅ **已编译并跑通**（+4.9 dB，RTF 0.28） | Apache-2.0 | **B** | 稳健 TDOA + Viterbi 平滑的结构蓝本；基线 B2 |
 | B3 | `pyroomacoustics` | Python+C++ / 46.3k + 3.4k 行 | 房间声学仿真 + 阵列/DOA/评估工具箱 | ✅ 全链路跑通（实测 4 项） | MIT | **A** | 仿真工具与评估工具的骨架 |
 | B4 | `beamforming_2` | Python / 3579 行 | 30+ 波束算法合集（ULA） | ⚠️ 2 处 API 断裂，修补后跑通 | **无** | **C** | 算法速查 + 阵列性能指标定义 |
 | B5 | `Beamforming-for-speech-enhancement` | Python / 563 行 | 6 麦圆环 DS/MVDR/CGMM-MVDR 示例 | ⚠️ 3 处 API 断裂，修补后跑通 | **无** | **C** | 圆环导向矢量公式 + CGMM mask 思路 |
@@ -166,9 +166,16 @@
 #### ④ 依赖与可运行性
 
 - 构建：CMake ≥ 2.6（`CMakeLists.txt:6`），`FIND_LIBRARY(LIBSNDFILE sndfile ...)`（第 22 行）→ 需要 **libsndfile 开发包**；C++ 用 `-O3 -DLINUX`。
-- 本机实测：**未编译**——环境只有 `libsndfile.so.1` 运行库，无 `gcc/g++/cmake`，也无 `sndfile.h`。结论：**要跑 B2 基线，必须先在容器里装 `build-essential cmake libsndfile1-dev`**（一次性成本很低）。
+- **已实测编译通过（v1.1 更新）**：本环境安装 `gcc/g++ 14.2.0`、`make 4.4.1`、`cmake 3.31.6`、`libsndfile1-dev 1.2.2`、`pkg-config` 后，在 `/tmp/build/BeamformIt` 副本中 `cmake .. && make -j4` 成功，产出可执行文件 **232,272 字节**（仅 1 条 `CMP0115` 策略警告与若干无关 warning）。**构建零成本**，约 30 s。
+- **已实测最小验证通过（v1.1 更新）**：合成 4 通道 16 kHz/16 bit/5 s 输入（UCA r=32 mm、方位 40°、每通道独立噪声、单麦 SNR 5 dB），命令
+  `./BeamformIt --channels_file ./out/channels_file --show_id t1 --result_dir ./out --scroll_size 250 --window_size 500 --do_use_uem_file 0 --output_format 2`，结果：
+  - 输出 `out/t1.wav`（160,044 字节，5 s 单通道），另有 `t1.del/t1.del2/t1.weat` 特征文件；
+  - **TDOA 估计与真值一致**：估计 `(0, 0, 2, 2)` 采样 vs 真值 `(0, 0.18, 2.29, 2.10)`（相对参考通道；整数量化误差 ≤0.3 采样）；
+  - **增强有效**：单麦 4.8 dB → BeamformIt 输出 **9.7 dB（+4.9 dB）**；同数据理想 DS 上界 11.1 dB（+6.3 dB）→ B2 距理论上限约 1.4 dB，符合"自适应加权 + 整数时延 + 坏帧规避"的预期；
+  - **离线速度**：5 s/4 通道耗时 **1.375 s → RTF≈0.28**（单线程、含文件 IO），证明它可作离线基线，但**不具备实时性**（整段缓冲 + 文件级批处理）；
+  - 两个使用坑：`--scroll_size/--window_size/--channels_file/--show_id/--result_dir` 为**强制参数**（缺一即 `ERROR: parameter ... has not been set`）；`channels_file` 的**第一个字段必须是 show_id**，否则报 `No information on showID ...`。
 - 输入形态：文件级批处理（`channels_file` 列出 N 个 wav/sph，`show_id`、`result_dir`），**无流式 API**；输出单通道 wav/sph。
-- 实测可行性依据：仓库自带 `run-files/run_chime3.sh` / `run_rt06s_*.sh`，但**评测数据不在仓库内**，无法直接复现论文结果。
+- 实测可行性依据：仓库自带 `run-files/run_chime3.sh` / `run_rt06s_*.sh`，但**评测数据不在仓库内**，无法直接复现论文结果（本次用合成数据替代）。
 
 #### ⑤ 可复用点
 
@@ -609,8 +616,8 @@ Mic5: ( 0.000, 0.032, 0)
 |---|---|---|
 | Python | 3.13.5 | B4/B5 需要老版 numpy/scipy 或打补丁 |
 | numpy/scipy/soundfile | 初始**均未安装**（PEP 668 限制） | 需 venv；工具链要自带依赖锁定 |
-| gcc/g++/cmake/make | **均缺失** | B2 无法编译；B3 只能走 wheel |
-| libsndfile | 仅有运行时 `libsndfile.so.1`，无开发头文件 | B2 编译需补 `libsndfile1-dev` |
+| gcc/g++/cmake/make | **已安装**（14.2.0 / 14.2.0 / 3.31.6 / 4.4.1） | B2 已可编译；B3 仍优先用 wheel |
+| libsndfile | 运行库 + **开发包头文件（1.2.2）** | B2 编译已具备条件 |
 | MATLAB / Octave | **均缺失** | B6/B7 与 B9 的 `.m` 全部无法验证 |
 | TF 1.12 / 2.3 | 不可安装（py3.13） | B9 不可运行 |
 
@@ -674,9 +681,11 @@ Mic5: ( 0.000, 0.032, 0)
 
 ### A.1 环境
 ```
-Python 3.13.5 / venv at /tmp/va
-numpy 2.5.3, scipy 1.18.0, soundfile 0.14.0, matplotlib, pyroomacoustics 0.11.0(wheel)
-无 gcc/g++/cmake/make；无 MATLAB/Octave；libsndfile 仅有 .so.1 运行库
+Python 3.13.5 / venv at /tmp/venv-tools
+numpy 2.5.3, scipy 1.18.0, pyroomacoustics 0.11.0(wheel)
+gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （v1.1 起已安装）
+无 MATLAB/Octave；TF 1.12/2.3 不可安装
+注：apt 默认源(mirrors.volces.com:80)不可达，需改用 HTTPS 镜像 + 本地 HTTP 代理(127.0.0.1:18080)，见 A.5
 ```
 
 ### A.2 命令与结果
@@ -697,15 +706,36 @@ numpy 2.5.3, scipy 1.18.0, soundfile 0.14.0, matplotlib, pyroomacoustics 0.11.0(
 | 12 | B3 | 混响房间（Material 0.3 / order 12）SRP | 估 227°（真 35°）→ 强混响失效 |
 | 13 | B3 | SRP 137 帧 × 400 网格 | 0.02 s |
 | 14 | 自建 | 逐频点 `np.linalg.solve` K=257（M=4） | 2.7 ms/帧（Python 循环） |
-| 15 | B2 | 编译尝试 | 未执行（无 cmake/gcc/libsndfile-dev） |
-| 16 | B6/B7/B9 | 运行尝试 | 未执行（无 MATLAB/Octave；TF1.12/2.3 不可装） |
+| 15 | B2 | apt 装工具链 + `cmake .. && make -j4`（`/tmp/build/BeamformIt`） | **成功**，生成 `BeamformIt` 232,272 字节，仅 CMP0115 警告 |
+| 16 | B2 | `./BeamformIt --channels_file out/channels_file --show_id t1 --result_dir out --scroll_size 250 --window_size 500 --do_use_uem_file 0 --output_format 2`（合成 4ch/16k/5s） | **成功**，输出 `t1.wav`；TDOA 估计 (0,0,2,2) vs 真值 (0,0.18,2.29,2.10)；SNR 4.8→9.7 dB（+4.9），理想 DS 11.1 dB；RTF≈0.28 |
+| 17 | B6/B7/B9 | 运行尝试 | 未执行（无 MATLAB/Octave；TF1.12/2.3 不可装） |
 
 ### A.3 仓库零改动声明
-- 所有修补均在 `/tmp/run/{beamformers,bfse,bf2}` 副本上完成；
-- 9 个原始仓库 `git status` 均为干净（`algo-plan/` 为本项目新增文档目录，不属于任何被分析仓库的代码）。
+- 所有修补均在 `/tmp/run/{beamformers,bfse,bf2}` 副本上完成；BeamformIt 的编译与运行在 `/tmp/build/BeamformIt` 副本中进行（独立 `build/` 目录），**9 个原始仓库 `git status` 均干净**。
 
 ### A.4 下一步建议（分析后的行动项）
-1. 在构建容器里补齐 `build-essential cmake libsndfile1-dev` → 编译 BeamformIt 作为 B2 基线（唯一待补的实测项）。
-2. 用 `odas.cfg` 的 `r=0.032 m` 修正方案 A1，并把"混叠 3.79 kHz / TDOA 2.99 samples"写进设计基线。
-3. 对 `beamforming_2` 作者发授权询问（无许可证但算法覆盖最广）。
-4. 向音频系统架构师索取真实几何与标定数据（B8 的坐标来自 ReSpeaker 参考硬件，**不代表自研硬件**）。
+1. ~~编工具链、编 BeamFormIt~~ → **已完成（v1.1）**：B2 基线可执行，实测 +4.9 dB / RTF 0.28；后续只需把它接进评估工具。
+2. 用 `odas.cfg` 的 `r=0.032 m` 建立**参考 profile R1**（方案 v1.0 已落地），其余 profile 的几何待架构师给定。
+3. 对 `beamforming_2` 作者发授权询问（无许可证但算法覆盖最广，DMA 立项后会成为主线公式来源）。
+4. 向音频系统架构师索取**各 profile 的 array descriptor** 与标定数据（B8 的坐标来自 ReSpeaker 参考硬件，**不代表自研硬件**）。
+
+### A.5 本次安装中遇到的网络问题（可复现记录）
+
+| 现象 | 原因 | 解决 |
+|---|---|---|
+| `apt-get update` 全部失败：`Cannot initiate the connection to mirrors.volces.com:80 ... 网络不可达 / connection timed out` | 默认源为 **HTTP:80**，该端口在此沙箱不可出网 | 改 `https://mirrors.tuna.tsinghua.edu.cn/debian{,-security}` |
+| 改 HTTPS 后仍失败：`Cannot initiate the connection ... (2402:f000:...:443)` | DNS 优先返回 **IPv6**，沙箱无 IPv6 出口 | 加 `-o Acquire::ForceIPv4=true` |
+| 强制 IPv4 后仍 `Unable to connect` | apt 不读环境变量代理，而本环境出网需走 **HTTP 代理 127.0.0.1:18080**（curl 因读 `https_proxy` 才成功） | 写 `/etc/apt/apt.conf.d/99local-proxy`（`Acquire::http(s)::Proxy`），随后 10.2 MB 索引 1 s 拉完 |
+| `/tmp/va`（旧 venv）在非沙箱调用中不存在 | 沙箱内 `/tmp` 与真实 `/tmp` 不是同一挂载 | 在真实 `/tmp` 重建 venv `/tmp/venv-tools`，且涉及构建/运行的命令统一用非沙箱执行 |
+
+> 结论：**"不能装"不是权限或包源缺包问题，而是源协议(HTTP)、IP 族(IPv6)、代理三条网络配置项叠加**；修正后 gcc/cmake/libsndfile-dev 安装与 B2 编译均一次通过。
+
+---
+
+## 附录 C：修订记录
+
+| 版本 | 日期 | 变更 | 触发 |
+|---|---|---|---|
+| v1.0 | 2026-12-18 | 首版：9 仓逐仓分析 | 系统架构师要求"先做完整分析" |
+| **v1.1** | 2026-12-18 | ① B2 由"未编译"改为**已编译并跑通**（含命令、TDOA 对比、+4.9 dB、RTF 0.28、两个使用坑）；② 总览矩阵 B2 行、§3.3 环境表、附录 A.1/A.2/A.4 同步更新；③ 新增 A.5 网络问题可复现记录；④ 明确 B2 可用于**离线基线**但**不可实时**。其余 8 仓结论**未变**（回归见方案 v1.1 第 11 章） | 用户追问工具链为何装不上，要求在沙箱实装并验证 |
+
