@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | REPO-ANA-001 |
-| 版本 | **v1.1**（v1.1：B2 已实装工具链并编译跑通，见附录 C） |
+| 版本 | **v1.2**（v1.2：Octave 与 7 个 Python venv 全部实跑，新增"场假设/指向性"两列，见附录 C） |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 定位 | 本工程的第一步：先看清 9 个原始仓库的真实能力边界，再据此做技术路线取舍 |
@@ -59,6 +59,28 @@
 
 > 5 个仓库无许可证：B4、B5、B6、B7、B9。按著作权法默认"保留所有权利"，**拷贝代码表达进入产品存在实质侵权风险**；算法思想与公式不受版权保护，可"读公式、自己写"。
 
+### 1.1 v1.2 增补列：场假设 与 麦克风指向性假设（逐仓核实，证据到文件/行）
+
+> 核实原则：**只看代码里实际出现的公式与配置字段**，不看 README 的自我描述。判定口径：导向矢量若只含 `exp(−j2πf·(p_i·u)/c)` 这类**平面波投影** → 远场；若含 `‖p_i − s‖` 这类**源点到阵元距离** → 近场；若无任何传播模型 → 场无关。指向性：导向矢量幅度项是否为常数 1。
+
+| # | 仓库 | 场假设 | 证据（文件:行/字段） | 麦克风指向性假设 | 证据 |
+|---|---|---|---|---|---|
+| B1 | `beamformers` | **场无关**（不建模声传播，导向矢量由数据协方差主特征向量估计） | `beamformers.py:238 estimate_steering_vector`（`eig` 取主特征向量） | 无模型（隐含全向、通道一致） | 同上，无幅度项 |
+| B2 | `BeamformIt` | **远场**（只用互相关时延，无距离/几何参数） | `src/tdoa.cc` 全局搜 `near/far/field/geometry` **零命中**；`includes/global.h` 无场字段 | 全向（无阵元模型） | 同上 |
+| B3 | `pyroomacoustics` | **近场精确 + 远场可切**：房间用 ISM/射线追踪（球面波）；DOA 模块用单位方向矢量（远场） | `room.py`/`libroom`（ISM）；`doa/*.py` 网格为 `azimuth/elevation` 方向 | **可配置**：解析心形/超心形、实测表、球谐 | `directivities/analytic.py:77 CardioidFamily`、`measured.py:136 MeasuredDirectivity`、`harmonics.py:134` |
+| B4 | `beamforming_2` | **远场**（ULA 平面波延时） | `frequency_domain_beamforming/base.py:41 steer_vector = exp(-2jπf·delay)` | 全向（无 `D`） | 同上 |
+| B5 | `BForSE` | **远场**（相位 = `cos(θ−φ_m)·(D/2)`，即平面波投影） | `beamformer/delaysum.py:26-31` | 全向（导向矢量幅度恒 1） | `delaysum.py:24 np.ones(...)` |
+| B6 | `beamforming`(MATLAB) | **远场**（`u=sinθcosφ, v=sinθsinφ, w=cosθ` 的平面波相位） | `algorithm/steeringVector.m:53-63` | **可配置 omni / cardioid**（但仅用于绘图，算法核未含） | `plot/plotBeampatternSpherical.m:37,202,280-282` |
+| B7 | `Sound_Localization_Algorithms` | **远场 + 窄带 ULA** | `DOA.m:15 A=exp(-1i2πd(0:N-1)'sinθ)` | 全向 | 同上，幅度恒 1 |
+| B8 | `usb_4_mic_array` | **远场扫描 + 仰角约束**（声场由固件黑盒处理，不透明） | `odas.cfg`：`mics.mu=(±0.032,0,0)/(0,±0.032,0)`、`direction=(0,0,1)`、`angle=(80,100)` | 全向 MEMS（配置中无阵元指向性字段） | `odas.cfg` 的 `mics` 段无 `directivity` |
+| B9 | `BF-design-with-DL` | **远场**（天线导向矢量 `exp(j·π·n·sinθ)`，`D=λ/2`） | `HybridPrecoding.m:25-31`（`Kd=pi`，`Steering_Vec`） | 各向同性阵元（天线） | 同上 |
+
+**三条对方案有直接影响的结论**：
+
+1. **8 个仓库默认远场，只有 `pyroomacoustics` 真正支持近场**（而且它的近场是"房间波传播"层面，不是"波束成形器导向矢量"层面）→ 近场导向必须自研（方案 §14），`pyroomacoustics` 只提供**验证数据**（RIR）。
+2. **只有 `pyroomacoustics` 与 B6 的绘图模块提到指向性，且只有 `pyroomacoustics` 的指向性进入声场计算** → 指向性必须是本项目的一等参数（方案 §15），可直接依赖的只有 `pyroomacoustics.directivities`（MIT）。
+3. **B8 的 `angle=(80,100)` 是"仰角假设"的现成工程证据**：说明参考设备本身就假定声源在工作半空间内 —— 这与方案 §2.2"共面 UCA 上下镜像需仰角假设"完全一致，可直接引为设计依据。
+
 ---
 
 ## 2. 逐仓分析
@@ -110,6 +132,11 @@
 - 结果：`python -m unittest beamformers.tests.test_beamformers -v` → **1 test, OK, 0.743 s**。
 - 关键发现：**测试只有 1 个用例是激活的**（`test_mwf`），其余全部被注释；即"有测试"不等于"有覆盖"。
 - **`BeamformIt()` 包装函数不可用**：硬编码 `basedir='/Data/software/BeamformIt/'`（第 478 行），依赖 `do_beamforming.sh` 与固定输出目录，还要从 stdout 里正则解析参考通道号（第 491 行）。→ 该函数属于"作者本机脚本"，不可复用；要跑 B2 基线应直接编译 BeamformIt。
+- **v1.2 补测 `examples/example.py`（8 kHz、4 通道、4 s）**：不是"装上依赖就能跑"，有三道坎：
+  1. 必须在 `examples/` 目录下运行（脚本内写死 `../wavs/spk.wav`），否则 `LibsndfileError: System error`；
+  2. 需要 `pip install -e .` 把 `beamformers` 装进环境（否则 `ModuleNotFoundError`）；
+  3. **2 处 API 漂移**：`SDW_MWF(..., reference=None)` / `MVDR(..., reference=None)` 的形参已改名为 `target`，示例未同步 → `TypeError`。
+  修完后跑到 **MSNR 全部完成，产出 7 个输出 wav**（`out_sdwmwf_a/b`、`out_mwf`、`out_mvdr_a/b`、`out_msnr_a/b`，各 64,044 B）；**`TD_MVDR`/`TD_MWF`（`frame_step=1` 逐样本实现）在本机 >15 min 未跑完**，与"无法实时"的判断一致。
 
 #### ⑤ 可复用点（映射到交付物）
 
@@ -241,6 +268,14 @@
 - 实测 4（强混响下的失败案例）：6×5×3 m、`Material(0.3)`、`max_order=12`、1 m 距离，SRP/MUSIC 均给出**错误峰/近似镜像解**（估 227°，真值 35°）。→ 这不是 bug，而是**小孔径阵列在混响下 DOA 的本征难点**，正是方案里要加"时间平滑 + 置信度门控"的实证依据。
 - 踩坑记录：`Beamformer.far_field_weights()` 传 `3×M` 且 z 全 0 的坐标会抛 `shapes (1,2) and (3,4) not aligned`；改传 `2×M` 正常 → **建议统一用 2D 坐标建模（本项目阵列共面）**。
 - 踩坑记录：`locate_sources()` 传时域信号会报 `Mismatch in FFT length`，必须传频域张量。
+- **v1.2 补测（源码构建 + 仓库自带测试）**：除了 wheel，还实测了**从源码构建**，这比 wheel 更能说明"能否在 CI 里自建"：
+  1. `pip install .` 首次报 **`ValueError: invalid literal for int() with base 10: 'true'`** —— `setup.py:59` 读 `DEBUG` 环境变量并 `int()`，而本环境 `DEBUG=true`（CI 常见）→ **必须 `DEBUG=0` 才能构建**；
+  2. 再次失败于 `pyroomacoustics/build_rir.c: No such file`：`--no-build-isolation` 下缺 Cython；
+  3. 装 `cython<3` 后仍失败：**Cython<3 生成的 C 与 CPython 3.13 C-API 不兼容**（`_PyInterpreterState_GetConfig`、`_PyLong_AsByteArray` 签名变化）；
+  4. 换 **`cython>=3`** 后**构建成功**（`pyroomacoustics-0.0.0`）。
+  - 随后跑仓库自带测试子集（`tests/test_anechoic_room.py`、`tests/test_build_rir.py`、`tests/doa`）：**44 passed, 2.38 s**，仅 2D 房间弃用警告与一处病态矩阵 `LinAlgWarning`。
+  - 另实测一条**评估链路**（16 kHz、4 麦 UCA r=32 mm、T60=0.3 s、单麦 SNR 5 dB）：DS 波束 **ΔSNR +5.6 dB**（1 m）、+5.7 dB（0.5 m）、+5.2 dB（0.25 m）；STOI 0.499→0.593（近场导向）/0.498（远场导向，1 m）；SRP-PHAT **DOA 误差 1.0°**（1 m 与 0.5 m）。→ 与 5.2 的"AG_incoherent=6 dB 上限"一致（混响+DS 实得 5.6 dB）。
+- **结论**：B3 是**唯一可以既用 wheel 又用源码构建、且有完整测试套件**的仓库；CI 里自建只需记住 `DEBUG=0` + `cython>=3` 两条。
 
 #### ⑤ 可复用点
 
@@ -295,6 +330,11 @@
 - 依赖：`numpy`、`scipy`、`matplotlib`（隐含 tkinter）。
 - 实测：`python test.py` 先报 `ImportError: cannot import name 'chebwin' from 'scipy.signal'`（scipy ≥ 1.13 已移除，需 `scipy.signal.windows`）；修补后报 `ModuleNotFoundError: _tkinter`（`plot.py:5` 顶层 import，无 GUI 环境必炸）；再次修补后 `test.py` 跑通（仅 Agg 警告），可生成波束图 PNG。
 - 结论：**代码写于 2020 年，未随依赖演进维护**；且**算法与绘图未解耦**（算法模块 import 时就拉 tkinter），在服务器/CI 上不可直接用。
+- **v1.2 复测（独立 venv，numpy 2.5.5 / scipy 1.18.1）**：共 **3 处**断裂，逐条修完后两个入口均可跑：
+  1. `from scipy.signal import chebwin` → `scipy.signal.windows.chebwin`；
+  2. `from scipy.linalg import pinv2` → **`pinv2` 已在 scipy≥1.9 移除**，用 `pinv` 等价替换（`time_domain_beamforming/{fixed,adaptive}_beamforming.py`）；
+  3. `import _tkinter` → 装 `python3-tk`（`_tkinter` 8.6）后解决，另需 `MPLBACKEND=Agg`（无头）。
+  结果：`test.py`（`Subspace` 波束图）✓；`beamforming_compare.py`（8 元 ULA `DelayAndSum` 对比）✓，仅剩 Agg 非交互警告。
 
 #### ⑤ 可复用点
 
@@ -350,6 +390,7 @@
   2. `np.int` → 已移除，改 `int`（`util.py:42/43/45/62/63/65`、`delaysum.py:33`、`mvdr.py:39/51/93`）；
   3. `np.complex` → 已移除，改 `complex`。
 - 结论：**算法本身健康，只是依赖未锁定**；如果要复用，需 pin `numpy<1.24, scipy<1.12` 或做上述 3 类机械替换。
+- **v1.2 复测（独立 venv，numpy 2.5.5 / scipy 1.18.1 / soundfile / matplotlib）**：断裂点比 v1.1 记录的多一处 —— `util.py` 里用的是 `import scipy.signal as sg` 然后 `sg.hanning(...)`，因此只改 `signal.hanning` 抓不到，必须改成 `sg.windows.hann(...)`。补齐后**三个脚本全部跑通**：`delaysum_test.py` / `minimum_variance_distortioless_response_test.py` 静默完成并重写 `output/enhanced_speech_{delaysum,mvdr}.wav`（332,332 B）；`complexGMM_mvdr_test.py` 打印 `iter 1/20 … 20/20` 完成，产出 `enhanced_speech_cgmm.wav`（332,588 B）与 `mask.png`（602,461 B）。→ 端到端可用，但 CGMM 的耗时仍是"离线 teacher"级别。
 
 #### ⑤ 可复用点
 
@@ -397,9 +438,18 @@
 - 反卷积（DAMAS / CLEAN-SC）：把"阵列点扩散函数"当作卷积核迭代去卷 → 与语音增强目标不同，**本项目不用**。
 - 对本地有价值的只有：`steeringVector`（3D 任意阵列、仰角+方位双维）与 `arrayFactor`（波束图）。
 
-#### ④ 依赖与可运行性
-- 纯 `.m`，无第三方依赖；但**本机无 MATLAB/Octave** → 未实测。Octave 兼容性未知（可能用到 `pol2cart`、`sph2cart` 等 Octave 已实现函数，风险不大）。
-- 若要用，最低成本是装 Octave（免费）做离线波束图校核。
+#### ④ 依赖与可运行性（v1.2：已装 Octave 实跑）
+- 纯 `.m`，无第三方依赖。**v1.2 实测：Debian 装 `octave 9.4.0` + `octave-signal 1.4.6` + `octave-statistics 1.7.3` + `octave-control 4.1.1` 后，两个示例脚本均跑通**（在 `/tmp/oct/beamforming` 副本中，`graphics_toolkit('qt')` + `set(0,'defaultfigurevisible','off')` + `print(...,'-dpng')`）：
+  - `examplesBeampattern.m` → **6 张波束图**（PNG，62~281 KB），无错误；
+  - `examplesSteeredResponse.m` → **13 张图**（含 20 元圆环、ULA、平面阵的 DS 扫描响应），无错误。
+- **必须打的兼容补丁（共 4 类，均在 /tmp 副本，仓库零改动）**：
+  1. **MATLAB HG2 属性语法**（`fig.Color='w'`、`ax.XLim=...`）Octave 不支持
+     → `set(h,'Prop',v)` / `get(h,'Prop')`：写入 **264 处**、读取 **13 处**（自动正则改写+人工核对）；
+  2. `colorbar(ax,'northoutside','direction','reverse')` → Octave 要求位置参数在最后且不支持 `direction`，改为 `colorbar(ax,'northoutside')`；
+  3. `colormap(fig,cmap)` → Octave 只接受 **axes** 句柄，改为 `colormap(ax,cmap)`；
+  4. `addlistener(uicontrol,'ContinuousValueChange',...)` → Octave 无此事件，用一个空实现 `octAddListener` 垫片（交互功能在批处理中不需要）。
+- **算法层单独数值校核（4 麦 UCA r=32 mm、`phi` 扫描、单源 CSM）**：DS 主瓣 −3 dB 宽度 **291.5°@1 kHz / 112.5°@2 kHz / 74.0°@3 kHz / 59.0°@3.75 kHz**；**3.75 kHz 起 90° 方向出现栅瓣**（`S(90°)=0.36`），与 `f_alias=c/(2·d_min)=3.79 kHz` 一致；`steeringVector / steeredResponseDelayAndSum / steeredResponseMusic / weightingVectorMinimumVariance` 全部可调用。
+- **一处语义坑（重要）**：`weightingVectorMinimumVariance` 返回的 MV 权与 `steeredResponseDelayAndSum(R,e,w)` 组合时，该函数把 `w` 当作**逐阵元复权叠加在导向矢量上**（`(w∘e)ᴴR(e∘w)`），**不是标准 `wᴴRw`**；直接用它画"MVDR 波束图"会得到近似全向的假结果。→ 只能用它取权，再自己按 `wᴴRw` 算响应。
 
 #### ⑤ 可复用点
 
@@ -439,9 +489,15 @@
 #### ③ 算法实现内容
 标准窄带阵列信号处理：ULA 导向矢量 `a(θ)=exp(-j2πd·n·sinθ/λ)`、协方差 `R=XXᴴ/K`、特征分解、MUSIC 谱 `1/(aᴴE_nE_nᴴa)`、Root-MUSIC 多项式求根、ESPRIT 旋转不变性。**全部是窄带、远场、ULA 假设**，与"16 kHz 宽带语音 + 4 麦圆环 + 混响"差距很大。
 
-#### ④ 依赖与可运行性
-- MATLAB（`.m`）/ Python（3 个脚本，仅需 numpy+matplotlib）。
-- 本机：MATLAB 无；Python 脚本可跑但**参数是射频场景**，跑通也无工程意义。未实测（无价值）。
+#### ④ 依赖与可运行性（v1.2：Octave + Python 双实跑）
+- **MATLAB 部分（Octave 9.4）**：5 个 `.m` **全部跑通**，无语法补丁（原样运行）：
+  - `MUSIC+ESPRIT+MVDR+MinNorm+Beamforming/DOA.m` → 4 张图，OK；
+  - `MUSIC_implement1/implement-2.m` → 首次报 `'awgn' undefined`（**缺通信工具箱**）；装 `octave-communications 1.2.7` 后 `pkg load communications` → 2 张图，OK；
+  - `MUSIC_implement2/doa_music.m` → 1 张图，OK；
+  - `root-MUSIC/rootMUSIC.m` → 无图，**打印估计结果 `45.179° / 59.965°`**，OK；
+  - `Beamforming/beamfoming.m` → 3 张图，OK。
+- **Python 部分**：3 个脚本按顺序（1→2→3）跑通，输出 `(5,100)` 源信号、`(10,5)` 导向矩阵、`(10,10)` 协方差、MUSIC 谱；**但参数是 `fc=1e6, fs=1e7, c=3e8, d=150`（射频/雷达）**，跑通对音频无意义。
+- 结论：**"能跑"≠"有用"**——这正是本仓库被判 D 级的证据：代码可执行，但假设（窄带、远场、ULA、射频参数）与本项目不匹配。
 
 #### ⑤ 可复用点
 | 交付物 | 用法 | 等级 |
@@ -519,6 +575,7 @@ Mic5: ( 0.000, 0.032, 0)
 - 必须**真机**（USB VID/PID 匹配）才能读写参数；本环境无设备 → 未实测。
 - `test/kws.py` 额外需要 `pocketsphinx` + `pyaudio`。
 - 结论：**只能在有硬件的台式机上验证**；在 CI 里不可自动化。这一点必须写进计划（采集与联调依赖硬件工位）。
+- **v1.2 实测**：独立 venv 装 `pyusb==1.0.2 + click==7.0` 成功（在 py3.13 上可安装，无需降级 Python），`python tuning.py --help` 输出 **`No device found`** → 与"必须真机"的判断一致，且**报错位置明确（枚举不到 USB 设备），不是依赖问题**。
 
 #### ⑤ 可复用点
 
@@ -562,10 +619,17 @@ Mic5: ( 0.000, 0.032, 0)
 #### ③ 算法实现内容
 输入 `[Re(H_est); Im(H_est)]`（估计 CSI 的实虚部），输出模拟波束矩阵 `V_RF`；损失函数 = 负的可达速率（`Rate_func`），用无监督方式逼近全数字最优。天线数、载频、信道模型全是毫米波参数（GHz、ULA/UPA、Saleh-Valenzuela 信道）。
 
-#### ④ 依赖与可运行性
-- `tensorflow-gpu==1.12.0`（README 明确），`train_v2.py` 支持 TF 2.3.0。
-- 本机 Python 3.13 → **TF 1.12/2.3 均无 wheel，不可运行**；且需要 h5py + .mat 数据。
-- 结论：**在本项目技术栈里不可运行，也无运行必要**。
+#### ④ 依赖与可运行性（v1.2：MATLAB 部分已实跑，Python 部分实测到具体失败点）
+- **`.m` 部分（Octave 9.4）**：4 个文件中 **3 个跑通**：
+  - `gen_samples.m` → 跑通，耗时 **29.6 s**，产出 `pcsi.mat`（1,113,582 B，`100×4×64` complex double）与 `ecsi.mat`（1,026,174 B）；**但必须先补一个仓库里不存在的 `mytoc.m`**（`channel_gen_LOS.m:231` 调用 `mytoc(t1,ITER)`，作者未提供）——即**该仓库在原版 MATLAB 下也跑不通**；
+  - `HybridPrecoding.m`（函数）→ 用 `Fopt(64×4)` 调用成功，输出 `64×4`，`‖F‖=2.0`；
+  - `power_allocation.m`（函数）→ 参数一致时（`G_BS=G_MS=192, K=4, Num_paths_est=3`）成功，输出 `1×3`、`sum=1.0`；**参数不一致时会在 `G_BS/(Num_paths_est·K^t)` 处得到非整数索引并报 `conversion of 21.3333 to int64_t value failed`**（MATLAB 同样会报错，属调用约束而非 Octave 差异）。
+- **Python 部分（TF）**：用 `uv` 装 **CPython 3.8 + tensorflow 2.3.0 + numpy 1.18.5 + h5py 2.10.0**（还需 `protobuf==3.20.3`，否则 TF 导入即报 protobuf 版本错）。结果：
+  - `import tensorflow` ✓（0.0 版本下 `libcudart.so.10.1` 缺失只是警告，CPU 可跑）；
+  - `train.py` → 模型能建起来（`model.summary()` 打印正常），训练在第 1 步报 **`InvalidArgumentError: Incompatible shapes: [9] vs [64]` @ `Lambda(trans_Vrf)` 内的 `MatMul`**；
+  - `test.py` → 先因**硬编码 Windows 路径** `F:\google_driver\BFNN\data sets/20db./20db.h5` 失败（任何非作者机器必错），改为 `./temp_trained.h5` 后报 **`In[0] and In[1] must have compatible batch dimensions: [10,1,64] vs [64,10,1]` @ `utils.py:28`**。
+  - → **实证了 README 自己的那句话："the API batch_dot is different from tensorflow 1"**：TF1.12 的 `batch_dot` 转置语义与 TF2 不同，代码没有做兼容分支，因此**在 TF2.3 下不可运行**；TF1.12 只有 py≤3.7 的 wheel，本环境（3.13）无法安装。
+- 结论：**MATLAB 生成链路可跑（并有缺失文件），Python 训练/测试链路在 TF2 下断裂**；两者都不影响本项目的技术结论（见 ⑦）。
 
 #### ⑤ 可复用点
 | 交付物 | 用法 | 等级 |
@@ -579,6 +643,8 @@ Mic5: ( 0.000, 0.032, 0)
 
 #### ⑦ 结论
 **D 级，明确排除**。名字最像，内容最不相关。这是本次逐仓分析最值得写进结论的一条"防误用"。
+
+> v1.2 补充：即便它**能跑**（`.m` 部分实测 3/4 通过），也只是**毫米波信道生成 + 混合预编码**的数值流程，与"麦克风阵列 + 语音"没有可迁移的算法结构（天线导向矢量 = 窄带远场同一公式，但信道模型、指标、优化目标全不同）。**唯一可借鉴的是方法论**：*"用 DNN 直接回归波束权值、以系统性能（速率/可懂度）作 loss"*——这一条已在方案 §12.2 的"神经波束 P2"里引用。
 
 ---
 
@@ -618,8 +684,8 @@ Mic5: ( 0.000, 0.032, 0)
 | numpy/scipy/soundfile | 初始**均未安装**（PEP 668 限制） | 需 venv；工具链要自带依赖锁定 |
 | gcc/g++/cmake/make | **已安装**（14.2.0 / 14.2.0 / 3.31.6 / 4.4.1） | B2 已可编译；B3 仍优先用 wheel |
 | libsndfile | 运行库 + **开发包头文件（1.2.2）** | B2 编译已具备条件 |
-| MATLAB / Octave | **均缺失** | B6/B7 与 B9 的 `.m` 全部无法验证 |
-| TF 1.12 / 2.3 | 不可安装（py3.13） | B9 不可运行 |
+| MATLAB / Octave | **Octave 9.4.0 已装**（+ signal 1.4.6 / statistics 1.7.3 / control 4.1.1 / communications 1.2.7） | B6/B7/B9 的 `.m` **已全部实跑**（B6 需 4 类兼容补丁，B7 原样可跑） |
+| TF 1.12 / 2.3 | TF 2.3.0 **可在 py3.8 装**（uv 提供 CPython 3.8.20）；TF1.12 需 py≤3.7，未装 | B9 的 Python 链路**实测到具体失败点**（`batch_dot` 语义差异），结论不变（仍排除） |
 
 ---
 
@@ -708,7 +774,24 @@ gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （
 | 14 | 自建 | 逐频点 `np.linalg.solve` K=257（M=4） | 2.7 ms/帧（Python 循环） |
 | 15 | B2 | apt 装工具链 + `cmake .. && make -j4`（`/tmp/build/BeamformIt`） | **成功**，生成 `BeamformIt` 232,272 字节，仅 CMP0115 警告 |
 | 16 | B2 | `./BeamformIt --channels_file out/channels_file --show_id t1 --result_dir out --scroll_size 250 --window_size 500 --do_use_uem_file 0 --output_format 2`（合成 4ch/16k/5s） | **成功**，输出 `t1.wav`；TDOA 估计 (0,0,2,2) vs 真值 (0,0.18,2.29,2.10)；SNR 4.8→9.7 dB（+4.9），理想 DS 11.1 dB；RTF≈0.28 |
-| 17 | B6/B7/B9 | 运行尝试 | 未执行（无 MATLAB/Octave；TF1.12/2.3 不可装） |
+| 17 | B6/B7/B9 | 运行尝试 | ~~未执行（无 MATLAB/Octave；TF1.12/2.3 不可装）~~ → **v1.2 已全部执行，见 #18–#34** |
+| 18 | 环境 | `apt-get install octave octave-signal octave-statistics octave-communications fonts-freefont-otf` | Octave **9.4.0**；`pkg list` → signal 1.4.6 / statistics 1.7.3 / control 4.1.1；字体缺失导致的 `ft_text_renderer` 报错在装 `fonts-freefont-otf` 后消失 |
+| 19 | B6 | `octave --eval "addpath('algorithm');addpath('plot'); examplesBeampattern"` | 首次 `error: scalar cannot be indexed with .`（`fig.Color='w'`）→ **HG2 属性语法不支持** |
+| 20 | B6 | 自动改写 264 处写属性 → `set()`、13 处读属性 → `get()` | 下一步报 `colorbar: LOC specification must occur as final argument` |
+| 21 | B6 | 改 `colorbar(ax,'northoutside')`、`colormap(fig,cmap)→colormap(ax,cmap)`、`addlistener→octAddListener` 垫片 | **`examplesBeampattern.m` 跑通，输出 6 张 PNG（62~281 KB）** |
+| 22 | B6 | `examplesSteeredResponse.m` | **跑通，输出 13 张 PNG** |
+| 23 | B6 | 数值驱动（4 麦 UCA r=32 mm，`steeringVector`+`steeredResponseDelayAndSum`+`steeredResponseMusic`） | −3 dB 主瓣 **291.5°/112.5°/74.0°** @1/2/3 kHz；**3.75 kHz 起 90° 出现栅瓣**（`S=0.36`）→ 与 `f_alias=3.79 kHz` 一致 |
+| 24 | B7 | 5 个 `.m` 逐个 `source` | `DOA.m` 4 图、`doa_music.m` 1 图、`beamfoming.m` 3 图、`rootMUSIC.m` 打印 **45.179°/59.965°**；`implement-2.m` 报 `'awgn' undefined` |
+| 25 | B7 | 装 `octave-communications 1.2.7` 后 `pkg load communications` 重跑 `implement-2.m` | **2 张图，OK**（→ 5/5 全部跑通） |
+| 26 | B7 | 3 个 Python 脚本按 1→2→3 顺序跑 | 全部完成：`s(5,100)`、`A(10,5)`、`X(10,100)`、`S(10,10)`、DOA 真值 20/50/85/110/145° |
+| 27 | B9 | `octave --eval "gen_samples"` | 报 **`'mytoc' undefined`**（仓库缺该文件）→ 补 `mytoc.m` 垫片后**成功**，29.6 s，`pcsi.mat` 1,113,582 B / `ecsi.mat` 1,026,174 B |
+| 28 | B9 | `HybridPrecoding(Fopt,64,4,7)` / `power_allocation(64,4,0:63,192,192,4,4,3,7)` | 输出 `64×4`（‖F‖=2.0）/ `1×3`（sum=1.0）；**参数不一致时** `conversion of 21.3333 to int64_t value failed` |
+| 29 | B9 | `uv venv --python 3.8` + `pip install tensorflow==2.3.0 numpy==1.18.5 h5py==2.10.0 protobuf==3.20.3` | 安装成功；不 pin protobuf 时 TF 导入即报版本错 |
+| 30 | B9 | `python train.py` / `python test.py` | `train.py`：`InvalidArgumentError: Incompatible shapes: [9] vs [64]`；`test.py`：硬编码 `F:\google_driver\...` 路径 → 改成 `./temp_trained.h5` 后 `[10,1,64] vs [64,10,1] @ utils.py:28` → **实证 README 的 batch_dot TF1/TF2 差异** |
+| 31 | 环境 | 每仓独立 venv：`/tmp/venv-{beamformers,pra,pra-src,bfse,bf2,usb,bfdl}` | 全部创建成功（含 py3.8 via uv） |
+| 32 | B3 | `DEBUG=0 pip install --no-build-isolation .`（`cython>=3`） | **源码构建成功**；`pytest tests/test_anechoic_room.py tests/test_build_rir.py tests/doa` → **44 passed, 2.38 s** |
+| 33 | 评估 | `pesq 0.0.4`（需 `python3.13-dev`）/ `pystoi` / `soundfile` / `matplotlib` | 全部可用；最小评估：**ΔSNR +5.6 dB**（1 m DS）、STOI 0.499→0.593、SRP DOA 误差 **1.0°**；PESQ 1.02→1.02（混响主导，不敏感） |
+| 34 | B8 | `python tuning.py --help`（venv: pyusb 1.0.2 + click 7.0） | **`No device found`**（需真机，依赖本身安装正常） |
 
 ### A.3 仓库零改动声明
 - 所有修补均在 `/tmp/run/{beamformers,bfse,bf2}` 副本上完成；BeamformIt 的编译与运行在 `/tmp/build/BeamformIt` 副本中进行（独立 `build/` 目录），**9 个原始仓库 `git status` 均干净**。
@@ -738,4 +821,5 @@ gcc/g++ 14.2.0, make 4.4.1, cmake 3.31.6, libsndfile1-dev 1.2.2, pkg-config  （
 |---|---|---|---|
 | v1.0 | 2026-12-18 | 首版：9 仓逐仓分析 | 系统架构师要求"先做完整分析" |
 | **v1.1** | 2026-12-18 | ① B2 由"未编译"改为**已编译并跑通**（含命令、TDOA 对比、+4.9 dB、RTF 0.28、两个使用坑）；② 总览矩阵 B2 行、§3.3 环境表、附录 A.1/A.2/A.4 同步更新；③ 新增 A.5 网络问题可复现记录；④ 明确 B2 可用于**离线基线**但**不可实时**。其余 8 仓结论**未变**（回归见方案 v1.1 第 11 章） | 用户追问工具链为何装不上，要求在沙箱实装并验证 |
+| **v1.2** | 2026-12-18 | ① **新增 §1.1"场假设与麦克风指向性假设"两列**（逐仓给证据到文件/行，9 仓全覆盖）；② **B6/B7/B9 的 `.m` 全部实跑**（Octave 9.4；B6 需 4 类兼容补丁并给出数值校核，B7 5/5 跑通，B9 3/4 跑通 + 发现仓库缺 `mytoc.m`）；③ **B1/B3/B4/B5/B8/B9 逐个独立 venv 实跑**（B1 测试+示例、B3 wheel+源码构建+44 tests、B4 3 处 API 断裂、B5 4 处断裂、B8 需真机、B9 TF2.3 具体失败点）；④ 评估工具链（pesq/pystoi/soundfile/matplotlib/pyroomacoustics）可用性 + 一次最小评估数值；⑤ §3.3 环境表与附录 A.2（新增 #18–#34）更新；⑥ 9 仓工作区**零改动**（全部在 `/tmp` 副本或独立 venv） | 用户要求补齐环境兼容性验证，"能跑的都实际跑一遍" |
 
