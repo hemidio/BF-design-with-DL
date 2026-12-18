@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | ALG-PLAN-001 |
-| 版本 | **v1.2.7（现行：MAD 枚举 `off/nominal/grid` 对齐 + `f_usable_hi` 补 `f_max`）**；上一版 v1.2.6（第三轮复审收口——MAD v1 唯一 schema、`limits.f_*_hz`、DoaResult v1.1、单距离表、dBov；历史版本仅在附录 C）**；v1.0 起单一阵列前提已下沉为参考 profile |
+| 版本 | **v1.2.8（现行：为 B5 补可复现口径；不改数值与其它基线）**；上一版 v1.2.7（MAD 枚举 `off/nominal/grid` + `f_usable_hi` 补 `f_max`）；更早 v1.2.6（第三轮复审收口——MAD v1 唯一 schema、`limits.f_*_hz`、DoaResult v1.1、单距离表、dBov；历史版本仅在附录 C）**；v1.0 起单一阵列前提已下沉为参考 profile |
 | 日期 | 2026-12-18 |
 | 作者 | 音频算法专家（算法侧） |
 | 读者 | 系统架构师（主）、音频系统架构师、产品/法务（第 7 章） |
@@ -310,6 +310,8 @@ gen/
 | B3 | 频域 MVDR（含对角加载，噪声段由 VAD 选） | 需标注是 MPDR 还是 MVDR（见 00-repo-analysis B1） |
 | B4 | 参考设备出厂输出（**仅 R1 有**） | 其它 profile 无此基线，报告中标注"不适用" |
 | B5 | 离线 mask-MVDR（teacher） | 仅用于上界 |
+
+**B5 的可复现口径**：B5 = 离线 mask-MVDR teacher：掩码取 oracle IRM（由干净语音与噪声的真值功率谱逐 TF 点计算 IRM=|S|²/(|S|²+|N|²)，非估计掩码、非 IBM），计算频带限各 profile 的 [f_gate, f_usable_hi]（D05/D08 派生，带外不参与掩码与 MVDR 求解），不注入失配（理想导向矢量、标称几何，无增益/相位/位置扰动）；定位为各 profile 的性能上界标注，属离线 teacher，不进产品路径、不作门槛判定、不进 metrics[]、不设 threshold_source。
 
 ### 5.3 预期差异（用于判断"实现是否合理"的对照表）
 
@@ -972,3 +974,4 @@ a_i(f,θ,φ) = D_i(f,θ,φ) · exp(−j2πf τ_i)
 | **v1.2.5** | 2026-12-18 | 按总纲 v2.6 §3.4 L506 的 DOA 原式改写：`DOA=(fs/hop)·(A/24)·3·frame_len·log2(frame_len)`，A=72→41,472/帧→4.15 MMAC/s；删除 `9·N·log2N` 普适式与全部"反推/待确认"标注，说明 **9 是 A=72 时 `(A/24)·3` 的合成值、A 只经"24 方位/块"进入、属粗扫 3 块再细化的建模假设（非 72 点逐点 SRP）**；**DS 小计 5.27→5.28**（先加后舍，5.2762+4.1472=9.4234→9.42，**不出现 9.43**）；新增风险 R18（72 点全扫 ≈33 MMAC/s、总口径 ≈38.45） | 架构师提供 DOA 原式 |
 | **v1.2.6** | 2026-12-18 | 第三轮复审 6 条收口：D-01 只认 MAD v1（删 `field`/`distance_range_m`，历史 schema 引用清零）；D-02 派生上限字段统一 `limits.f_dir_hz`(#43)/`limits.f_gate_hz`(#44)/`limits.f_usable_hi_hz`(#45)，旧名仅留一行别名注；D-05 只认 `DoaResult` v1.1；D-08 产品路径只生成一张 `nominal_range_m` 距离表、删多档规则、`range_sweep_m` 仅评估；D-27 统一 dBov 并给 dBFS 换算；D-18 残留 `1.40`→`0.93`。数值与结论零改动 | 第三轮复审 |
 | **v1.2.7** | 2026-12-18 | ① 近场枚举按 MAD 原值统一为 `off / nominal / grid`，新增 `distance_grid_m`，删除 `far_field`/`near` 字面值引用（YAML、§0#7、§3.1、§4.3、§5.1、§11.2、§14、§14.5）；② 与 D-08 衔接：`grid` 为合法模式但**无默认档位、默认不启用**，产品默认仍单表；③ N-05：`f_usable_hi = min(0.9·f_alias, 0.45·fs, f_max)`，R1 3.41 kHz 不变，修正 DMA@48k 21.6→15.48 kHz；④ M-02/N-14 确认无需动作 | 架构师裁决 |
+| **v1.2.8** | 2026-12-19 | §5.2 B0–B5 表下新增「**B5 的可复现口径**」一句：掩码取 oracle IRM（公式 `IRM=|S|²/(|S|²+|N|²)`，非估计掩码、非 IBM）、计算频带限 `[f_gate, f_usable_hi]`（带外不参与掩码与求解）、不注入失配；保持"上界、不作门槛、不进 metrics[]、不设 threshold_source"的定位。**仅此一处内容修改**，未动任何数值与其它基线 | 架构师要求 |
